@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Deep View</title>
+    <style>
+      @font-face { font-family: "Plex"; font-weight: 400; font-display: swap; src: url("fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex"; font-weight: 500; font-display: swap; src: url("fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex"; font-weight: 600; font-display: swap; src: url("fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+
+      :root {
+        color-scheme: light;
+        --canvas: #f3f3f1; --surface: #ffffff; --raised: #ffffff; --line: #e5e5e2; --line-soft: #efefec;
+        --ink: #1d1e21; --quiet: #6d6e75; --faint: #a3a4aa;
+        --accent: #5e67e6; --accent-ink: #ffffff; --accent-tint: rgba(94, 103, 230, 0.09);
+        --late: #d9534a; --late-tint: rgba(217, 83, 74, 0.1); --soon: #b7811c; --later: #8b93f8; --none: #cfcfd3;
+        --shadow: 0 10px 30px rgba(24, 25, 30, 0.12), 0 1px 3px rgba(24, 25, 30, 0.08);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not(.in-discord) {
+          color-scheme: dark;
+          --canvas: #1f2023; --surface: #26272b; --raised: #2e2f34; --line: #35363c; --line-soft: #2e2f34;
+          --ink: #e9e9ec; --quiet: #9a9ba3; --faint: #6b6c74;
+          --accent: #8b93f8; --accent-ink: #15161a; --accent-tint: rgba(139, 147, 248, 0.12);
+          --late: #f2766b; --late-tint: rgba(242, 118, 107, 0.12); --soon: #e2b04a; --none: #4b4c53;
+          --shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+        }
+      }
+      /* Inside Discord, match its dark theme, in the same calm greys */
+      .in-discord {
+        color-scheme: dark;
+        --canvas: #1f2023; --surface: #26272b; --raised: #2e2f34; --line: #35363c; --line-soft: #2e2f34;
+        --ink: #e9e9ec; --quiet: #9a9ba3; --faint: #6b6c74;
+        --accent: #8b93f8; --accent-ink: #15161a; --accent-tint: rgba(139, 147, 248, 0.12);
+        --late: #f2766b; --late-tint: rgba(242, 118, 107, 0.12); --soon: #e2b04a; --none: #4b4c53;
+        --shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+      }
+
+      * { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0; background: var(--canvas); color: var(--ink);
+        font: 400 14.5px/1.5 "Plex", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased;
+      }
+      #app { max-width: 1080px; margin: 0 auto; padding: 36px 28px 120px; }
+      button, select, input { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+      /* Header */
+      .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+      h1 { margin: 0; font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -0.015em; }
+      .sub { margin: 6px 0 0; color: var(--quiet); }
+      .sub strong { color: var(--ink); font-weight: 500; }
+      .sub .late-count { color: var(--late); }
+      .refresh { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 14px; color: var(--quiet); }
+      .refresh:hover { color: var(--ink); }
+
+      /* The sprint gauge: the board's one bold element */
+      .gauge { display: flex; gap: 3px; height: 8px; margin: 26px 0 12px; }
+      .gauge span { border-radius: 4px; min-width: 6px; transition: opacity 0.15s; }
+      .gauge.focused span:not(.on) { opacity: 0.28; }
+      .legend { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0 0 22px; padding: 0; list-style: none; }
+      .legend button { display: inline-flex; align-items: center; gap: 8px; border: none; background: none; padding: 2px 0; color: var(--quiet); }
+      .legend button:hover, .legend button.on { color: var(--ink); }
+      .legend button.on .label { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1.5px; }
+      .legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+      .legend .n { color: var(--faint); }
+      .legend button.on .n { color: var(--quiet); }
+
+      /* Search and programs */
+      .tools { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
+      .search { flex: 0 1 260px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 12px; }
+      .search::placeholder { color: var(--faint); }
+      .programs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+      .programs::-webkit-scrollbar { display: none; }
+      .programs button { flex: none; border: 1px solid transparent; background: none; border-radius: 999px; padding: 5px 12px; color: var(--quiet); }
+      .programs button:hover { color: var(--ink); }
+      .programs button.on { background: var(--surface); border-color: var(--line); color: var(--ink); }
+
+      /* The task list */
+      .list { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+      .row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 120px 150px 172px; gap: 18px; align-items: center; padding: 13px 20px; }
+      .row + .row { border-top: 1px solid var(--line-soft); }
+      .head { padding-top: 11px; padding-bottom: 11px; color: var(--quiet); font-size: 13px; border-bottom: 1px solid var(--line); }
+      .head + .row { border-top: none; }
+      .sort { border: none; background: none; padding: 0; color: inherit; text-align: left; }
+      .sort.on { color: var(--ink); }
+      .sort-select, .count-label { display: none; }
+      .task.ticked { background: var(--accent-tint); }
+      .meta { display: contents; }
+      .name a { color: var(--ink); text-decoration: none; font-weight: 500; }
+      .name a:hover { color: var(--accent); }
+      .program { color: var(--quiet); font-size: 13.5px; }
+      .due { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.35; }
+      .due .when { color: var(--ink); }
+      .due .rel { color: var(--quiet); font-size: 12.5px; }
+      .due.none .when { color: var(--faint); }
+      .due.soon .rel { color: var(--soon); }
+      .due.late .when, .due.late .rel { color: var(--late); }
+
+      /* Checkboxes */
+      input[type="checkbox"] {
+        appearance: none; margin: 0; width: 18px; height: 18px; border-radius: 5px; cursor: pointer;
+        border: 1.5px solid var(--faint); background: transparent; display: grid; place-content: center;
+      }
+      input[type="checkbox"]::before {
+        content: ""; width: 9px; height: 5px; border: solid var(--accent-ink); border-width: 0 0 2px 2px;
+        transform: translateY(-1px) rotate(-45deg); opacity: 0;
+      }
+      input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+      input[type="checkbox"]:checked::before { opacity: 1; }
+      input[type="checkbox"]:disabled { opacity: 0.5; cursor: default; }
+
+      /* Status pill, with Notion's colour as a dot */
+      .status { position: relative; display: inline-flex; align-items: center; max-width: 100%; justify-self: start; }
+      .status::before { content: ""; position: absolute; left: 11px; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); pointer-events: none; }
+      .status::after {
+        content: ""; position: absolute; right: 11px; width: 6px; height: 6px; margin-top: -3px; pointer-events: none;
+        border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+      }
+      .status select {
+        appearance: none; max-width: 100%; border: 1px solid var(--line); background: var(--canvas);
+        border-radius: 999px; padding: 4px 28px 4px 25px; font-size: 13px; cursor: pointer;
+      }
+      .status select:hover { border-color: var(--faint); }
+
+      /* Action bar, once something is ticked */
+      .bar {
+        position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 0); width: min(620px, calc(100% - 24px));
+        display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 18px;
+        background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+      }
+      .bar.enter { animation: rise 0.18s ease-out; }
+      .bar .picked { flex: 1; font-weight: 500; }
+      .bar .clear { border: none; background: none; color: var(--quiet); padding: 6px 8px; }
+      .bar .clear:hover { color: var(--ink); }
+      .bar select { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; }
+      .bar .done { border: none; background: var(--accent); color: var(--accent-ink); border-radius: 8px; padding: 7px 16px; font-weight: 500; }
+      .bar button:disabled, .bar select:disabled { opacity: 0.5; cursor: default; }
+      @keyframes rise { from { transform: translate(-50%, 12px); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .bar { animation: none; } .gauge span { transition: none; } }
+
+      /* Messages */
+      .empty { padding: 48px 20px; text-align: center; color: var(--quiet); }
+      .message { max-width: 460px; margin: 18vh auto 0; text-align: center; }
+      .message h1 { font-size: 22px; }
+      .message p { color: var(--quiet); }
+      .message button { margin-top: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 16px; }
+      .toast {
+        position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: calc(100% - 32px);
+        padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--canvas); font-weight: 500;
+        opacity: 0; pointer-events: none; transition: opacity 0.2s;
+      }
+      .toast.show { opacity: 1; }
+      .toast.error { background: var(--late); color: #fff; }
+
+      /* Phones: one task per block, name first, nothing cut off */
+      @media (max-width: 680px) {
+        #app { padding: 22px 14px 150px; }
+        h1 { font-size: 24px; }
+        .gauge { margin-top: 20px; }
+        .legend { gap: 6px 16px; margin-bottom: 18px; }
+        .tools { flex-direction: column; align-items: stretch; gap: 10px; }
+        .search { flex: none; padding: 9px 12px; font-size: 16px; }
+        .programs { margin: 0 -14px; padding: 0 14px; }
+        .row { grid-template-columns: 22px minmax(0, 1fr); gap: 4px 14px; padding: 15px 16px; align-items: start; }
+        .row > :not(.tick) { grid-column: 2; }
+        .tick { grid-row: 1 / span 3; padding-top: 2px; }
+        .head { grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; padding: 10px 16px; }
+        .head > :not(.tick) { grid-column: auto; }
+        .head .tick { grid-row: auto; padding-top: 0; }
+        .head .sort { display: none; }
+        .sort-select, .count-label { display: block; }
+        .sort-select { border: none; background: none; color: var(--quiet); font-size: 13px; text-align: right; }
+        .name { font-size: 16px; line-height: 1.35; }
+        .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 2px; }
+        .program { font-size: 13.5px; }
+        .due { flex-direction: row; gap: 6px; }
+        .due .rel { font-size: 13.5px; }
+        .status { margin-top: 8px; justify-self: start; }
+        .status select { font-size: 14px; padding: 6px 30px 6px 26px; }
+        .bar { bottom: 12px; flex-wrap: wrap; padding: 12px; gap: 8px; }
+        .bar .picked { flex: 1 1 auto; padding-left: 4px; }
+        .bar select { flex: 1 1 140px; font-size: 15px; }
+        .bar .done { flex: 1 1 120px; padding: 9px 16px; font-size: 15px; }
+        .toast { bottom: 140px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="app" aria-live="polite"></main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <noscript>Deep View needs JavaScript.</noscript>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

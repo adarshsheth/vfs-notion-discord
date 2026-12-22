@@ -20,6 +20,18 @@ const config: BotConfig = {
 	timezone: "America/Chicago",
 
 	/**
+	 * What the dashboard's Deep View button opens: the full task board, with a table,
+	 * filters and checkboxes.
+	 *   "link"      A private link to the board in the browser, made for whoever
+	 *               clicked. No sign-in. Works now.
+	 *   "activity"  The same board inside Discord, as an Activity. Only switch to this
+	 *               once Discord has verified the app: until then only the developer
+	 *               team and App Testers can open it, and only in servers with fewer
+	 *               than 25 members. See HANDOVER.md, "Deep View as an Activity".
+	 */
+	deepView: "link",
+
+	/**
 	 * The names of the columns the bot uses in your Notion databases. If you rename a
 	 * column in Notion, rename it here too. Capitalisation doesn't matter.
 	 */

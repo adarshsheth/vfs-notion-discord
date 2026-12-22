@@ -1,0 +1,237 @@
+/**
+ * Deep View: the full task board web page. The page itself is in web/ and is served
+ * from /deep/. This is its API, under /deep/api/.
+ *
+ * Two ways in, so nobody types a password:
+ *   - a private link from the Deep View button, signed by the Worker, valid for an hour
+ *   - inside Discord as an Activity, where Discord's own one-click authorization says who it is
+ */
+
+import { UserError } from "./config.ts";
+import type { Env } from "./config.ts";
+import { API } from "./discord.ts";
+import { errorMessage, notionFor } from "./interactions.ts";
+import { isLate, taskUrl } from "./notion.ts";
+import type { Notion, RosterEntry, StatusOption, Task } from "./notion.ts";
+import { addDays } from "./brief.ts";
+
+export const DEEP_PATH = "/deep/";
+export const LINK_MINUTES = 60;
+/** Changes per request, to stay inside Cloudflare's 50 requests a run. The page sends more in turns. */
+export const MAX_CHANGES = 15;
+
+class AuthError extends UserError {}
+
+// --- Private links ----------------------------------------------------------------
+
+const encoder = new TextEncoder();
+const toBase64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromBase64Url = (text: string) =>
+  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+/** Signed with the bot token, so resetting the token cancels every link. */
+function linkKey(env: Env): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", encoder.encode(env.DISCORD_TOKEN), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+    "verify",
+  ]);
+}
+
+export async function makeLinkToken(env: Env, discordId: string, now = Date.now()): Promise<string> {
+  const payload = toBase64Url(encoder.encode(JSON.stringify({ u: discordId, e: now + LINK_MINUTES * 60_000 })));
+  const signature = await crypto.subtle.sign("HMAC", await linkKey(env), encoder.encode(`deep-view:${payload}`));
+  return `${payload}.${toBase64Url(new Uint8Array(signature))}`;
+}
+
+/** The Discord ID a link was made for, or undefined if it's forged or expired. */
+export async function readLinkToken(env: Env, token: string, now = Date.now()): Promise<string | undefined> {
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return undefined;
+  try {
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      await linkKey(env),
+      fromBase64Url(signature),
+      encoder.encode(`deep-view:${payload}`),
+    );
+    if (!valid) return undefined;
+    const { u, e } = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+    return typeof u === "string" && typeof e === "number" && now < e ? u : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function deepLink(env: Env, origin: string, discordId: string): Promise<string> {
+  // After "#", so the link never reaches any server's logs
+  return `${origin}${DEEP_PATH}#t=${await makeLinkToken(env, discordId)}`;
+}
+
+// --- Inside Discord, as an Activity --------------------------------------------------
+
+const signedIn = new Map<string, { id: string; until: number }>();
+
+/** Swap the code from Discord's authorize prompt for an access token. */
+async function exchangeCode(env: Env, code: string): Promise<string> {
+  if (!env.DISCORD_CLIENT_SECRET) {
+    throw new UserError("Deep View isn't set up as an Activity yet: the bot has no DISCORD_CLIENT_SECRET. Run npm run setup.");
+  }
+  const response = await fetch(`${API}/oauth2/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.DISCORD_APPLICATION_ID,
+      client_secret: env.DISCORD_CLIENT_SECRET,
+      grant_type: "authorization_code",
+      code,
+    }),
+  });
+  const data: any = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    console.error("Discord token exchange failed", response.status, data.error);
+    throw new AuthError("Discord didn't accept the sign-in. Close the board and open it again.");
+  }
+  return data.access_token;
+}
+
+/** Who an Activity access token belongs to, asked of Discord and remembered for 10 minutes. */
+async function userFromAccessToken(token: string): Promise<string> {
+  const cached = signedIn.get(token);
+  if (cached && cached.until > Date.now()) return cached.id;
+  const response = await fetch(`${API}/users/@me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new AuthError("Your Discord sign-in has expired. Close the board and open it again.");
+  const user: any = await response.json();
+  if (signedIn.size > 500) signedIn.clear();
+  signedIn.set(token, { id: user.id, until: Date.now() + 10 * 60_000 });
+  return user.id;
+}
+
+async function caller(request: Request, env: Env): Promise<string> {
+  const [kind, value] = (request.headers.get("Authorization") ?? "").split(" ");
+  if (kind === "Link" && value) {
+    const id = await readLinkToken(env, value);
+    if (!id) throw new AuthError("This link has expired. Click Deep View in Discord for a new one.");
+    return id;
+  }
+  if (kind === "Bearer" && value) return userFromAccessToken(value);
+  throw new AuthError("Open Deep View from the button in Discord.");
+}
+
+// --- The board ---------------------------------------------------------------------
+
+export interface BoardTask {
+  id: string;
+  name: string;
+  url: string;
+  program: string | null;
+  status: string;
+  deadline: { value: string; hasTime: boolean } | null;
+  late: boolean;
+  /** Days until a date-only deadline, in the team's timezone. Negative when late. */
+  daysLeft: number | null;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+export function boardTask(task: Task, now: Date, timezone: string, today: string): BoardTask {
+  const deadline = task.deadline ?? null;
+  let daysLeft: number | null = null;
+  if (deadline) {
+    const day = deadline.hasTime
+      ? new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(deadline.value))
+      : deadline.value.slice(0, 10);
+    daysLeft = daysBetween(today, day);
+  }
+  return {
+    id: task.id,
+    name: task.name,
+    url: taskUrl(task.id),
+    program: task.program ?? null,
+    status: task.status,
+    deadline,
+    late: isLate(task, now, timezone),
+    daysLeft,
+  };
+}
+
+function doneStatus(statuses: StatusOption[]): StatusOption | undefined {
+  return statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
+}
+
+async function board(notion: Notion, member: RosterEntry) {
+  const [sprints, schemas] = await Promise.all([notion.currentSprints(), notion.schemas()]);
+  const tasks = sprints.length ? await notion.unfinishedTasks(sprints.map((s) => s.id), member.notionUserIds) : null;
+  const now = new Date();
+  const today = notion.today(now);
+  return {
+    member: { name: member.name },
+    sprint: sprints.map((s) => s.name).join(" & ") || null,
+    statuses: schemas.tasks.statuses,
+    doneStatusId: doneStatus(schemas.tasks.statuses)?.id ?? null,
+    tasks: tasks?.map((task) => boardTask(task, now, notion.timezone, today)) ?? null,
+    today,
+    weekEnd: addDays(today, 7),
+  };
+}
+
+async function member(notion: Notion, discordId: string): Promise<RosterEntry | undefined> {
+  const entry = await notion.findMember(discordId);
+  return entry?.notionUserIds.length ? entry : undefined;
+}
+
+const reply = (data: unknown, status = 200) =>
+  Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+
+/** Everything under /deep/api/. */
+export async function handleDeepApi(request: Request, env: Env, route: string): Promise<Response> {
+  try {
+    if (route === "config" && request.method === "GET") {
+      return reply({ clientId: env.DISCORD_APPLICATION_ID });
+    }
+    if (route === "token" && request.method === "POST") {
+      const { code } = (await request.json().catch(() => ({}))) as { code?: string };
+      if (typeof code !== "string" || !code) return reply({ error: "No sign-in code." }, 400);
+      return reply({ access_token: await exchangeCode(env, code) });
+    }
+
+    const discordId = await caller(request, env);
+    const notion = notionFor(env);
+    const entry = await member(notion, discordId);
+    if (!entry) {
+      return reply({
+        notLinked: true,
+        message: "You're not linked to Notion yet. Ask a server admin to run /link_all or /link_member.",
+      });
+    }
+
+    if (route === "board" && request.method === "GET") return reply(await board(notion, entry));
+
+    if (route === "set" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { taskIds?: unknown; statusId?: unknown };
+      const taskIds = Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === "string") : [];
+      if (!taskIds.length || typeof body.statusId !== "string") return reply({ error: "Pick a task and a status." }, 400);
+      if (taskIds.length > MAX_CHANGES) return reply({ error: `Send at most ${MAX_CHANGES} tasks at a time.` }, 400);
+      const changed: string[] = [];
+      const problems: string[] = [];
+      for (const taskId of taskIds) {
+        try {
+          await notion.setStatus(taskId, body.statusId, entry);
+          changed.push(taskId);
+        } catch (error) {
+          if (!(error instanceof UserError)) throw error;
+          problems.push(error.message);
+        }
+      }
+      return reply({ changed, problems });
+    }
+    return reply({ error: "Not found." }, 404);
+  } catch (error) {
+    if (error instanceof AuthError) return reply({ error: error.message, signIn: true }, 401);
+    console.error("Deep View request failed", error);
+    notionFor(env).forgetSchemas();
+    return reply({ error: errorMessage(error) }, error instanceof UserError ? 400 : 500);
+  }
+}

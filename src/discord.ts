@@ -11,6 +11,7 @@ export const ResponseType = {
   DeferredUpdate: 6,
   Autocomplete: 8,
   Modal: 9,
+  LaunchActivity: 12,
 } as const;
 export const EPHEMERAL = 1 << 6;
 /** Discord's newer message layout: boxes, sections and buttons beside text. No embeds. */

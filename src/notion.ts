@@ -44,6 +44,8 @@ export interface StatusOption {
   id: string;
   name: string;
   isDone: boolean;
+  /** Notion's colour for the option, e.g. "blue" */
+  color?: string;
 }
 
 export interface TasksSchema {
@@ -101,6 +103,7 @@ export function parseStatuses(prop: Json): StatusOption[] {
     id: o.id,
     name: o.name,
     isDone: doneIds.has(o.id) || o.name.toLowerCase() === "done",
+    color: o.color,
   }));
 }
 

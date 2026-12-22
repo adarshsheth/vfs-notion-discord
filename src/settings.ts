@@ -39,8 +39,13 @@ export interface PropertyNames {
   };
 }
 
+export const DEEP_VIEW_MODES = ["link", "activity"] as const;
+export type DeepViewMode = (typeof DEEP_VIEW_MODES)[number];
+
 export interface BotConfig {
   timezone: string;
+  /** What the dashboard's Deep View button opens. Default "link". */
+  deepView?: DeepViewMode;
   notion: PropertyNames;
   briefs: Brief[];
 }
@@ -70,6 +75,9 @@ export function configProblems(config: BotConfig): string[] {
   const problems: string[] = [];
   if (!isTimezone(config.timezone)) {
     problems.push(`timezone "${config.timezone}" isn't a Region/City timezone, e.g. America/Chicago.`);
+  }
+  if (config.deepView !== undefined && !DEEP_VIEW_MODES.includes(config.deepView)) {
+    problems.push(`deepView should be "link" or "activity", not "${config.deepView}".`);
   }
   const names = new Set<string>();
   for (const brief of config.briefs) {

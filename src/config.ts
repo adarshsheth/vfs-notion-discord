@@ -11,6 +11,8 @@ export interface Env {
   NOTION_TOKEN: string;
   NOTION_TASKS_DB_ID: string;
   NOTION_ROSTER_DB_ID: string;
+  /** Only for Deep View as a Discord Activity: the app's OAuth2 client secret */
+  DISCORD_CLIENT_SECRET?: string;
 }
 
 export const ENV_KEYS = [
@@ -22,6 +24,9 @@ export const ENV_KEYS = [
   "NOTION_TASKS_DB_ID",
   "NOTION_ROSTER_DB_ID",
 ] as const satisfies readonly (keyof Env)[];
+
+/** Secret settings the bot works without. */
+export const OPTIONAL_KEYS = ["DISCORD_CLIENT_SECRET"] as const satisfies readonly (keyof Env)[];
 
 /** A problem the person using the bot can fix. The message is shown to them as is. */
 export class UserError extends Error {}

@@ -6,5 +6,8 @@
   "workers_dev": true,
   // Fills in "Completed On" and "Team Member" for changes made in Notion itself
   "triggers": { "crons": ["*/15 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // The Deep View page, built from web/ before each deploy
+  "build": { "command": "npm run build:web" },
+  "assets": { "directory": "./public" }
 }

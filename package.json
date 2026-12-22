@@ -2,7 +2,9 @@
   "name": "notion-task-bot",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "setup": "node scripts/setup.ts",
     "check": "node scripts/setup.ts check",
@@ -10,11 +12,15 @@
     "logs": "wrangler tail",
     "dev": "wrangler dev",
     "test": "vitest run",
-    "typecheck": "tsc -p . && tsc -p scripts"
+    "typecheck": "tsc -p . && tsc -p scripts && tsc -p web",
+    "build:web": "node scripts/build-web.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@discord/embedded-app-sdk": "^2.5.0",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0",
     "wrangler": "^4.50.0"

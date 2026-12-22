@@ -5,6 +5,7 @@ import { parseNotionId, todayIn, type Env } from "../src/config.ts";
 import { configProblems, type Brief } from "../src/settings.ts";
 import { cardTasks, checkedTasks, PAGE_SIZE, tasksCard } from "../src/dashboard.ts";
 import { nameKey, planLinks, toGuildMember } from "../src/linkall.ts";
+import { makeLinkToken, readLinkToken } from "../src/deep.ts";
 import { COMMANDS, commandsSignature } from "../src/commands.ts";
 import worker, { onSchedule } from "../src/index.ts";
 import { Notion, isLate, type Task } from "../src/notion.ts";
@@ -39,6 +40,16 @@ beforeEach(async () => {
     if (url.startsWith("https://api.notion.com/")) return fake.handle(url, init);
     if (url.endsWith("/commands") && (init?.method ?? "GET") === "GET") return Response.json([]);
     if (url.includes("/guilds/guild/members?")) return Response.json(guildMembers);
+    if (url.endsWith("/oauth2/token")) {
+      const form = new URLSearchParams(String(init?.body));
+      return form.get("code") === "good" && form.get("client_secret") === "secret"
+        ? Response.json({ access_token: "access" })
+        : Response.json({ error: "invalid_grant" }, { status: 400 });
+    }
+    if (url.endsWith("/users/@me")) {
+      const bearer = (init?.headers as Record<string, string>)?.Authorization;
+      return bearer === "Bearer access" ? Response.json({ id: "42" }) : new Response("", { status: 401 });
+    }
     discordCalls.push({
       method: init?.method ?? "GET",
       path: url.replace("https://discord.com/api/v10", ""),
@@ -178,7 +189,10 @@ describe("Discord requests", () => {
   it("posts the dashboard and links members", async () => {
     await send({ type: 2, channel_id: "c1", data: { name: "deploy_dashboard" } });
     const post = discordCalls.find((c) => c.path === "/channels/c1/messages")!;
-    expect(post.body.components[0].components[0].custom_id).toBe("taskbot:view");
+    expect(post.body.components[0].components.map((b: any) => [b.label, b.custom_id])).toEqual([
+      ["Legacy View", "taskbot:view"],
+      ["Deep View", "taskbot:deep"],
+    ]);
 
     const auto = await send({ type: 4, data: { name: "link_member", options: [{ name: "person", value: "", focused: true }] } });
     expect((auto.json as any).data.choices.map((c: any) => c.name)).toEqual(["Alex", "Sam (already linked)"]);
@@ -480,5 +494,91 @@ describe("linking everyone by name", () => {
     });
     await send({ type: 2, data: { name: "link_all" } });
     expect(discordCalls.at(-1)!.body.content).toMatch(/Server Members Intent/);
+  });
+});
+
+describe("Deep View", () => {
+  const ctx = { waitUntil() {}, passThroughOnException() {} } as any;
+  const call = async (route: string, auth?: string, body?: unknown) => {
+    const headers: Record<string, string> = {};
+    if (auth) headers.Authorization = auth;
+    const response = await worker.fetch(
+      new Request(`https://bot.example/deep/api/${route}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env,
+      ctx,
+    );
+    return { status: response.status, json: (await response.json()) as any };
+  };
+
+  it("signs private links that expire and can't be forged", async () => {
+    const token = await makeLinkToken(env, "42", 1000);
+    expect(await readLinkToken(env, token, 2000)).toBe("42");
+    expect(await readLinkToken(env, token, 1000 + 61 * 60_000)).toBeUndefined();
+    const [payload] = token.split(".");
+    const forged = `${btoa(JSON.stringify({ u: "7", e: 9e15 })).replace(/=+$/, "")}.${token.split(".")[1]}`;
+    expect(await readLinkToken(env, forged, 2000)).toBeUndefined();
+    expect(await readLinkToken({ ...env, DISCORD_TOKEN: "other" }, token, 2000)).toBeUndefined();
+    expect(payload).not.toContain("42"); // encoded, but not a secret; the signature is what matters
+  });
+
+  it("gives a private link from the dashboard, or launches the Activity", async () => {
+    const reply = await send({ type: 3, data: { custom_id: "taskbot:deep" } });
+    expect(reply.json.data.flags).toBe(64);
+    const url: string = reply.json.data.components[0].components[0].url;
+    expect(url).toMatch(/^https:\/\/bot\.example\/deep\/#t=/);
+    expect(await readLinkToken(env, url.split("#t=")[1])).toBe("42");
+
+    const original = settings.deepView;
+    settings.deepView = "activity";
+    try {
+      expect((await send({ type: 3, data: { custom_id: "taskbot:deep" } })).json).toEqual({ type: 12 });
+    } finally {
+      settings.deepView = original;
+    }
+  });
+
+  it("shows the board to whoever the link is for", async () => {
+    const link = `Link ${await makeLinkToken(env, "42")}`;
+    const { status, json } = await call("board", link);
+    expect(status).toBe(200);
+    expect(json.member.name).toBe("Sam");
+    expect(json.sprint).toBe("Sprint 4");
+    expect(json.doneStatusId).toBe("s3");
+    expect(json.tasks.map((t: any) => [t.id, t.late])).toEqual([["t-late", true], ["t-soon", false], ["t-none", false]]);
+    expect(json.tasks[0].url).toBe("https://www.notion.so/tlate");
+
+    expect((await call("board")).status).toBe(401);
+    expect((await call("board", "Link nonsense")).json.error).toMatch(/expired/);
+    const stranger = await call("board", `Link ${await makeLinkToken(env, "7")}`);
+    expect(stranger.json.notLinked).toBe(true);
+  });
+
+  it("changes only the member's own tasks, a few at a time", async () => {
+    const link = `Link ${await makeLinkToken(env, "42")}`;
+    const { json } = await call("set", link, { taskIds: ["t-late", "t-other"], statusId: "s3" });
+    expect(json.changed).toEqual(["t-late"]);
+    expect(json.problems[0]).toMatch(/isn't assigned to you/);
+    expect(fake.updates().map(([p]) => p)).toEqual(["pages/t-late"]);
+    const tooMany = await call("set", link, { taskIds: Array.from({ length: 16 }, (_, i) => `t${i}`), statusId: "s3" });
+    expect(tooMany.status).toBe(400);
+  });
+
+  it("signs in through Discord when it runs as an Activity", async () => {
+    expect((await call("token", undefined, { code: "good" })).json.error).toMatch(/DISCORD_CLIENT_SECRET/);
+    env.DISCORD_CLIENT_SECRET = "secret";
+    expect((await call("config")).json).toEqual({ clientId: "app" });
+    expect((await call("token", undefined, { code: "bad" })).status).toBe(401);
+    const { json } = await call("token", undefined, { code: "good" });
+    expect(json.access_token).toBe("access");
+    expect((await call("board", "Bearer access")).json.member.name).toBe("Sam");
+    expect((await call("board", "Bearer wrong")).status).toBe(401);
+  });
+
+  it("checks the deepView setting", () => {
+    expect(configProblems({ ...settings, deepView: "popup" as any }).join()).toMatch(/deepView/);
   });
 });

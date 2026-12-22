@@ -9,9 +9,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { COMMANDS } from "../src/commands.ts";
 import settings from "../bot.config.ts";
-import { ENV_KEYS, missingSettings, parseNotionId, SetupError } from "../src/config.ts";
+import { ENV_KEYS, missingSettings, OPTIONAL_KEYS, parseNotionId, SetupError } from "../src/config.ts";
 import type { Env } from "../src/config.ts";
-import { discord, DiscordError, inviteUrl } from "../src/discord.ts";
+import { API, discord, DiscordError, inviteUrl } from "../src/discord.ts";
 import { findProperty, Notion, NotionError } from "../src/notion.ts";
 import { configProblems } from "../src/settings.ts";
 
@@ -71,7 +71,7 @@ function save(settings: Settings): void {
   const lines = [
     "# Written by npm run setup. Never commit this file or post it anywhere.",
     "# Keep a copy in the team's password manager.",
-    ...[...ENV_KEYS, ...LOCAL_KEYS].map((key) => `${key}=${settings[key] ?? ""}`),
+    ...[...ENV_KEYS, ...OPTIONAL_KEYS, ...LOCAL_KEYS].map((key) => `${key}=${settings[key] ?? ""}`),
   ];
   writeFileSync(ENV_FILE, lines.join("\n") + "\n");
 }
@@ -206,6 +206,25 @@ async function setupDiscord(s: Settings): Promise<void> {
     await ask("  Press Enter once it's in the server. ");
   }
   s.DISCORD_GUILD_ID = await choose("server", guilds.map((g) => [g.id, g.name]), s.DISCORD_GUILD_ID);
+
+  console.log("\n  Optional: Deep View inside Discord, as an Activity, needs the app's client secret.");
+  console.log("  It's under OAuth2 > Client Secret > Reset Secret. You can skip this and add it later.");
+  const hint = s.DISCORD_CLIENT_SECRET ? "Enter keeps the saved one" : "Enter skips it";
+  const secret = await ask(`  Client secret (${hint}), hidden as you paste: `, true);
+  if (secret) s.DISCORD_CLIENT_SECRET = secret;
+}
+
+/** True if Discord accepts this client secret. */
+async function clientSecretWorks(applicationId: string, secret: string): Promise<boolean> {
+  const response = await fetch(`${API}/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: `Basic ${Buffer.from(`${applicationId}:${secret}`).toString("base64")}`,
+    },
+    body: new URLSearchParams({ grant_type: "client_credentials", scope: "identify" }),
+  });
+  return response.ok;
 }
 
 // --- Notion ----------------------------------------------------------------------
@@ -332,7 +351,9 @@ async function setupCloudflare(s: Settings): Promise<void> {
   save(s);
 
   console.log("  Saving settings as Cloudflare secrets…");
-  const secrets = Object.fromEntries(ENV_KEYS.map((key) => [key, s[key]]));
+  const secrets = Object.fromEntries(
+    [...ENV_KEYS, ...OPTIONAL_KEYS].filter((key) => s[key]).map((key) => [key, s[key]]),
+  );
   if (!wrangler(s, ["secret", "bulk"], JSON.stringify(secrets)).ok) {
     throw new SetupError("Saving the secrets failed. The reason is printed above.");
   }
@@ -412,6 +433,19 @@ async function check(s: Settings): Promise<void> {
     console.log("  ℹ️  /link_all needs Server Members Intent: Developer Portal > your app > Bot > turn it on > Save.");
   }
   await checkBriefs(env, schemas.tasks.programOptions);
+
+  const mode = settings.deepView ?? "link";
+  if (!env.DISCORD_CLIENT_SECRET) {
+    console.log(
+      mode === "activity"
+        ? "  ⚠️  deepView is \"activity\" but there's no client secret, so Deep View can't sign anyone in. Run npm run setup."
+        : "  ℹ️  Deep View opens as a private link. To also run it as an Activity, add the client secret with npm run setup.",
+    );
+  } else if (!(await clientSecretWorks(env.DISCORD_APPLICATION_ID, env.DISCORD_CLIENT_SECRET))) {
+    console.log("  ⚠️  Discord rejected the client secret. Reset it under OAuth2 > Client Secret, then run npm run setup.");
+  } else {
+    console.log(`  ✅ Deep View: opens as ${mode === "activity" ? "a Discord Activity" : "a private link"}, and the client secret works`);
+  }
 }
 
 /** Each brief's programs exist in Notion, and its channel is in the bot's server. */

@@ -4,7 +4,10 @@ import { IS_COMPONENTS_V2 } from "./discord.ts";
 import { isLate, taskUrl } from "./notion.ts";
 import type { RosterEntry, Sprint, StatusOption, Task } from "./notion.ts";
 
+/** "Legacy View": the task card in Discord. The ID is older than the name, so posted dashboards keep working. */
 export const VIEW_BUTTON = "taskbot:view";
+/** "Deep View": the full task board, as a private web page or a Discord Activity */
+export const DEEP_BUTTON = "taskbot:deep";
 /** Buttons and menus on the task card. Each ID carries the page shown, and maybe a task ID. */
 const CARD = "taskbot:v2:";
 export const Action = {
@@ -56,14 +59,20 @@ export function dashboardMessage() {
     embeds: [
       {
         title: "📋 Task Dashboard",
-        description: "See and update your open tasks for the current sprint. Only you can see your list.",
+        description:
+          "See and update your open tasks for the current sprint. Only you can see them.\n\n" +
+          "**Legacy View** shows them here in Discord, with a Done button on each.\n" +
+          "**Deep View** opens the full board, with a table, filters and checkboxes.",
         color: BLURPLE,
       },
     ],
     components: [
       {
         type: 1,
-        components: [{ type: 2, style: 1, custom_id: VIEW_BUTTON, label: "View My Tasks", emoji: { name: "📋" } }],
+        components: [
+          { type: 2, style: 2, custom_id: VIEW_BUTTON, label: "Legacy View", emoji: { name: "📋" } },
+          { type: 2, style: 1, custom_id: DEEP_BUTTON, label: "Deep View", emoji: { name: "🔎" } },
+        ],
       },
     ],
   };

@@ -1,6 +1,8 @@
 # Notion tasks in Discord
 
-- **My tasks:** click **View My Tasks** in Discord to get a private card of your open Notion tasks for the current sprint. Each task has a **Done** button, **Mark several done** opens a pop-up with a checkbox per task, and a menu changes a task to any other status.
+- **My tasks**, private to each person, two ways from the dashboard in Discord:
+  - **Legacy View:** a card in Discord with your open tasks for the current sprint. Each task has a **Done** button, **Mark several done** opens a pop-up with a checkbox per task, and a menu changes a task to any other status.
+  - **Deep View:** the full board as a web page, with a table, search, filters, sorting and checkboxes. It opens from a private link with no sign-in, or inside Discord as an Activity once Discord has verified the app. See [Deep View](#deep-view).
 - **Weekly briefs:** each sub-team gets a summary of its tasks, posted to its own channel on its own schedule.
 - **Housekeeping:** every 15 minutes the bot fills in Notion's **Completed On** and **Team Member** columns, so the Deadline Health and On-Time Rate formulas work.
 
@@ -14,7 +16,8 @@ Notion stays the source of truth. The bot runs free on Cloudflare Workers, so no
 |---|---|---|
 | Tokens, which Discord server, which Notion databases | Cloudflare secrets, plus `.env` on whoever ran setup | `npm run setup`. Press Enter to keep anything that hasn't changed |
 | Timezone, Notion column names, weekly briefs (sub-team, channel, day, time, contents) | [`bot.config.ts`](bot.config.ts), in this repo | Edit it, then push to GitHub. See [Updating the bot](#updating-the-bot) |
-| Which channel has the **View My Tasks** button | Wherever you ran `/deploy_dashboard` | Run `/deploy_dashboard` in the new channel and delete the old message |
+| Which channel has the dashboard buttons | Wherever you ran `/deploy_dashboard` | Run `/deploy_dashboard` in the new channel and delete the old message |
+| Whether Deep View opens as a link or a Discord Activity | `deepView` in [`bot.config.ts`](bot.config.ts) | See [Deep View](#deep-view) |
 | Who is who | The Discord ID database in Notion | Add a row, then `/link_all` or `/link_member` |
 | Programs, sprints, views, formulas | Notion | Edit them in Notion. If you add a program, add a brief for it in `bot.config.ts` too |
 | Who can use the admin commands | Discord: **Server Settings > Integrations >** the bot | Commands need **Manage Server** by default. You can allow other roles or channels there |
@@ -59,7 +62,8 @@ The VFS databases are already set up this way. They also have a **Deadline Healt
 
 1. Make a Discord account with the team email and turn on two-factor authentication for it. Signed in as that account, create a Team on the [Teams page](https://discord.com/developers/teams). Then invite current members' own accounts as **Admin**. A Team has exactly one owner, and only the owner can hand it over, so the owner should be the account that never leaves.
 2. On the [Applications page](https://discord.com/developers/applications), click **New Application** and choose that Team, **not Personal**. If you already made the app under your own account, use **General Information > Transfer App to Team**.
-3. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Turn on **Server Members Intent**, which `/link_all` needs to read the member list, and click **Save Changes**. Then click **Reset Token** and copy the token.
+3. Optional, for Deep View as an Activity: open **OAuth2**, click **Reset Secret** under Client Secret, and keep it for setup. You can skip this and add it later.
+4. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Turn on **Server Members Intent**, which `/link_all` needs to read the member list, and click **Save Changes**. Then click **Reset Token** and copy the token.
 
 ### 3. Create the Notion connection
 
@@ -78,7 +82,7 @@ npm install
 npm run setup
 ```
 
-Paste the two tokens when asked. Setup then:
+Paste the two tokens when asked, and the client secret if you have one. Setup then:
 
 1. gives you the link to invite the bot, and finds your server and databases,
 2. checks Notion and `bot.config.ts`,
@@ -97,7 +101,7 @@ Setup also writes everything to `.env` on your computer. Save that file in the t
    - It never changes a row that's already linked, and never links a row when the match isn't certain. Two members with the same name, two rows with the same name, or no match at all are written in **Link Notes** instead.
    - It updates up to 35 rows at a time. If there are more, click **Continue**. Running it again is safe, and only changes what's different.
 3. Sort out the rest with `/link_member`: pick the person, then their row. Unlinked people are listed first. You can also ask people to set their server nickname to their name in Notion, then run `/link_all` again. If someone who isn't linked clicks the button, the bot tells them to ask an admin.
-4. Run `/deploy_dashboard` in the channel where you want the button, then pin the message. Everyone sees the button, but each person's task list is private to them.
+4. Run `/deploy_dashboard` in the channel where you want the dashboard, then pin the message. It has two buttons, **Legacy View** and **Deep View**. Everyone sees them, but each person only ever sees their own tasks. If you posted a dashboard before Deep View existed, post a new one and delete the old one.
 
 You don't tell the bot about channels: it posts the dashboard wherever you run `/deploy_dashboard`. If that channel or its category is private, give the bot's role **View Channel**, **Send Messages** and **Embed Links** there. Do the same in each brief's channel.
 
@@ -117,6 +121,33 @@ Each brief shows:
 - what was finished in the last 7 days.
 
 Linked people show as Discord names, but nobody gets a notification unless you set `pingPeople: true`.
+
+## Deep View
+
+Deep View is the full task board: every open task in the sprint as a table, with search, filters (late, due this week, each program), sorting, a status menu on each row, and checkboxes to mark several done or move them to another status at once. It works on phones too.
+
+`deepView` in [`bot.config.ts`](bot.config.ts) decides what the **Deep View** button opens.
+
+### `"link"`: a private web page (works now)
+
+Clicking **Deep View** gives you a private reply with an **Open Deep View** button. It opens the board in your browser, or in Discord's built-in browser on a phone. There's no sign-in: the Worker signs each link for the person who clicked, so the link already says who you are.
+
+- A link works for 60 minutes. After that, click **Deep View** again.
+- Anyone you forward a link to can see and change your tasks until it expires, so don't share it.
+- Resetting the Discord bot token cancels every link at once.
+
+### `"activity"`: inside Discord (after Discord verifies the app)
+
+The same page opens inside Discord as an Activity, and Discord says who you are after a one-time **Authorize** click. Until Discord verifies the app, an Activity can only be opened by the developer Team and up to 50 **App Testers**, and only in servers with fewer than 25 members. So keep `deepView: "link"` until the app is verified. To set it up, in the [Developer Portal](https://discord.com/developers/applications), open the app:
+
+1. **OAuth2:** copy the **Client Secret** (Reset Secret if you don't have it) and run `npm run setup` to save it. Under **Redirects**, add `https://127.0.0.1`. Discord requires one, but the Activity never uses it.
+2. **Installation:** make sure **Guild Install** is ticked.
+3. **Activities > Settings:** tick **Enable Activities**. Under **Supported Platforms**, tick desktop, iOS and Android. Discord creates a **Launch** command for the Activity by itself.
+4. **Activities > URL Mappings:** add one mapping. Prefix `/`, target your Worker's address without `https://`, followed by `/deep`, for example `notion-task-bot.tamuvfs.workers.dev/deep`.
+5. **General Information:** set **Terms of Service URL** to `https://<your Worker>/terms.html` and **Privacy Policy URL** to `https://<your Worker>/privacy.html`. The bot serves both pages. Their text is in [`web/legal/`](web/legal), so read it and edit it if anything's wrong.
+6. **App Testers:** add anyone who should try it before verification. In a server with fewer than 25 members, or a DM, open the **App Launcher** (the rocket icon) and pick the app.
+7. **App Verification:** submit the app. The Team owner verifies their identity, and Discord reviews the app. See [HANDOVER.md](HANDOVER.md#deep-view-as-a-discord-activity) for what that ties to the owner.
+8. Once Discord has verified it, set `deepView: "activity"` in `bot.config.ts` and push. The **Deep View** button then opens the Activity in the channel. The link version keeps working if you ever switch back.
 
 ## Updating the bot
 
@@ -158,6 +189,7 @@ Either way, if an update adds or changes a slash command, the bot registers it i
 
   It makes at most 35 changes per run because of Cloudflare's free-plan limit, so a big backlog catches up over a few runs. It doesn't update **Team Member** when a task is reassigned. Change that by hand.
 - The task card shows 8 tasks per page, because Discord allows 40 buttons, menus and text blocks per message. Use ◀ ▶ for more. **Mark several done** lists the tasks on the current page, up to Discord's limit of 10 checkboxes.
+- Deep View is a static page in `web/`, built into `public/` before every deploy and served by Cloudflare for free. It asks the Worker's API under `/deep/api/` for your tasks, and changes at most 15 tasks per request, sending more in turns.
 - Briefs and task lists only include tasks in the sprint marked **Current**. A brief's "finished" list includes any task with a recent **Completed On** date.
 - The free plan allows 100,000 requests a day, shared with any other Workers on the account. This bot uses a few per click, and about 100 a day on its own.
 - Commands only exist in your server, and the Worker ignores clicks from anywhere else.
@@ -167,15 +199,20 @@ Either way, if an update adds or changes a slash command, the bot registers it i
 ```sh
 npm test            # no credentials needed
 npm run typecheck
-npm run dev         # local Worker; put test settings in .dev.vars
+npm run dev         # local Worker; builds Deep View first and reads settings from .env
 ```
+
+To try Deep View locally, run `npm run dev` and open `http://localhost:8787/deep/#t=<link token>`. Get a token by clicking **Deep View** in Discord and copying everything after `#t=` from the link.
 
 | File | What it does |
 |---|---|
 | `bot.config.ts` | Settings |
 | `src/notion.ts` | Talks to Notion |
 | `src/interactions.ts` | Handles clicks and commands |
-| `src/dashboard.ts` | Builds the dashboard and task list messages |
+| `src/dashboard.ts` | Builds the dashboard and the Legacy View card |
+| `src/deep.ts` | Deep View's private links, Activity sign-in and API |
+| `web/` | The Deep View page, and the terms and privacy pages |
+| `src/linkall.ts` | `/link_all` |
 | `src/brief.ts` | Weekly briefs |
 | `src/sync.ts` | The 15-minute housekeeping |
 | `src/index.ts` | The schedule |

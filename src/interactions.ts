@@ -15,8 +15,10 @@ import {
   parseCardId,
   shorten,
   tasksCard,
+  DEEP_BUTTON,
   VIEW_BUTTON,
 } from "./dashboard.ts";
+import { deepLink, LINK_MINUTES } from "./deep.ts";
 import type { CardOptions } from "./dashboard.ts";
 import { ADMIN_PERMISSION, discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
 import { linkAll } from "./linkall.ts";
@@ -138,7 +140,12 @@ function linkAllReply(result: { content: string; more: boolean }) {
   };
 }
 
-export async function handleInteraction(interaction: Interaction, env: Env, ctx: Context): Promise<Response> {
+export async function handleInteraction(
+  interaction: Interaction,
+  env: Env,
+  ctx: Context,
+  origin = "",
+): Promise<Response> {
   // Commands are only registered in one server, but buttons could be copied elsewhere
   if (interaction.guild_id !== env.DISCORD_GUILD_ID) {
     return privateReply("This bot only works in its own server.");
@@ -151,6 +158,25 @@ export async function handleInteraction(interaction: Interaction, env: Env, ctx:
     if (id === VIEW_BUTTON) {
       later(env, ctx, interaction, true, async () => editOriginal(env, interaction, await myTasks(env, userId)));
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
+    }
+    if (id === DEEP_BUTTON) {
+      if (settings.deepView === "activity") return json({ type: ResponseType.LaunchActivity });
+      return json({
+        type: ResponseType.Message,
+        data: {
+          flags: EPHEMERAL,
+          content:
+            `Here's your Deep View: your whole sprint as a table, with filters and checkboxes. ` +
+            `The link is only for you and works for ${LINK_MINUTES} minutes, so don't share it.`,
+          components: [
+            {
+              type: 1,
+              components: [{ type: 2, style: 5, label: "Open Deep View", url: await deepLink(env, origin, userId) }],
+            },
+          ],
+          allowed_mentions: NO_MENTIONS,
+        },
+      });
     }
     if (id === LINK_ALL_CONTINUE) {
       if (!isAdmin(interaction)) return privateReply("Only server admins can do that.");

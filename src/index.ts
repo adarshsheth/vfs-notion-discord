@@ -6,6 +6,7 @@ import { COMMANDS, commandsSignature } from "./commands.ts";
 import { missingSettings } from "./config.ts";
 import type { Env } from "./config.ts";
 import { discord, InteractionType, ResponseType, verifyRequest } from "./discord.ts";
+import { DEEP_PATH, handleDeepApi } from "./deep.ts";
 import { handleInteraction, json, notionFor } from "./interactions.ts";
 import { MAX_UPDATES, sync } from "./sync.ts";
 
@@ -48,6 +49,12 @@ export async function onSchedule(env: Env, at: Date): Promise<void> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    // The Deep View page itself is a static file in public/deep/, served before the Worker runs
+    if (url.pathname.startsWith(`${DEEP_PATH}api/`)) {
+      if (missingSettings(env).length) return Response.json({ error: "The bot isn't set up yet." }, { status: 503 });
+      return handleDeepApi(request, env, url.pathname.slice(`${DEEP_PATH}api/`.length));
+    }
     if (request.method !== "POST") {
       const missing = missingSettings(env);
       return new Response(
@@ -65,7 +72,7 @@ export default {
 
     const interaction = JSON.parse(body);
     if (interaction.type === InteractionType.Ping) return json({ type: ResponseType.Pong });
-    return handleInteraction(interaction, env, ctx);
+    return handleInteraction(interaction, env, ctx, url.origin);
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
