@@ -124,7 +124,7 @@ Linked people show as Discord names, but nobody gets a notification unless you s
 
 ## Deep View
 
-Deep View is the full task board: every open task in the sprint as a table, with search, filters (late, due this week, each program), sorting, a status menu on each row, and checkboxes to mark several done or move them to another status at once. It works on phones too.
+Deep View is the full task board: every open task in the current sprint as a table, with search, filters (late, due this week, each program), sorting, a status menu on each row, and checkboxes to mark several done or move them to another status at once. **All sprints** at the top also shows open tasks left over from earlier sprints, or not in any sprint, each labelled with its sprint. It works on phones too.
 
 `deepView` in [`bot.config.ts`](bot.config.ts) decides what the **Deep View** button opens.
 

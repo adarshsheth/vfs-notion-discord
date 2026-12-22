@@ -57,8 +57,14 @@
       .sub { margin: 6px 0 0; color: var(--quiet); }
       .sub strong { color: var(--ink); font-weight: 500; }
       .sub .late-count { color: var(--late); }
+      .actions { display: flex; align-items: center; gap: 10px; flex: none; }
       .refresh { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 14px; color: var(--quiet); }
       .refresh:hover { color: var(--ink); }
+      .scope { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--line-soft); border: 1px solid var(--line); }
+      .scope button { border: none; background: none; border-radius: 6px; padding: 4px 12px; color: var(--quiet); }
+      .scope button:hover { color: var(--ink); }
+      .scope button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+      .scope button:disabled { cursor: default; }
 
       /* The sprint gauge: the board's one bold element */
       .gauge { display: flex; gap: 3px; height: 8px; margin: 26px 0 12px; }
@@ -95,7 +101,9 @@
       .meta { display: contents; }
       .name a { color: var(--ink); text-decoration: none; font-weight: 500; }
       .name a:hover { color: var(--accent); }
-      .program { color: var(--quiet); font-size: 13.5px; }
+      .program { color: var(--quiet); font-size: 13.5px; display: flex; flex-direction: column; line-height: 1.35; }
+      .program .spr { color: var(--faint); font-size: 12.5px; }
+      .program .spr.now { color: var(--accent); }
       .due { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.35; }
       .due .when { color: var(--ink); }
       .due .rel { color: var(--quiet); font-size: 12.5px; }
@@ -159,36 +167,48 @@
       .toast.show { opacity: 1; }
       .toast.error { background: var(--late); color: #fff; }
 
-      /* Phones: one task per block, name first, nothing cut off */
+      /* Phones: one task per block, name first, nothing cut off, nothing oversized */
       @media (max-width: 680px) {
-        #app { padding: 22px 14px 150px; }
-        h1 { font-size: 24px; }
-        .gauge { margin-top: 20px; }
-        .legend { gap: 6px 16px; margin-bottom: 18px; }
-        .tools { flex-direction: column; align-items: stretch; gap: 10px; }
-        .search { flex: none; padding: 9px 12px; font-size: 16px; }
-        .programs { margin: 0 -14px; padding: 0 14px; }
-        .row { grid-template-columns: 22px minmax(0, 1fr); gap: 4px 14px; padding: 15px 16px; align-items: start; }
+        body { font-size: 14px; }
+        #app { padding: 18px 12px 120px; }
+        .top { flex-wrap: wrap; row-gap: 12px; }
+        .top > div:first-child { flex: 1 1 100%; }
+        .actions { flex: 1 1 100%; justify-content: space-between; }
+        h1 { font-size: 21px; }
+        .sub { margin-top: 3px; font-size: 13.5px; }
+        .scope button { padding: 4px 11px; font-size: 13.5px; }
+        .refresh { padding: 5px 12px; font-size: 13.5px; }
+        .gauge { height: 6px; margin: 16px 0 10px; }
+        .legend { gap: 4px 14px; margin-bottom: 14px; font-size: 13.5px; }
+        .legend i { width: 8px; height: 8px; }
+        .tools { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 12px; }
+        .search { flex: none; padding: 6px 11px; font-size: 16px; }
+        .programs { margin: 0 -12px; padding: 0 12px; }
+        .programs button { padding: 4px 11px; font-size: 13.5px; }
+        .list { border-radius: 12px; }
+        .row { grid-template-columns: 20px minmax(0, 1fr); gap: 3px 12px; padding: 11px 14px; align-items: start; }
         .row > :not(.tick) { grid-column: 2; }
-        .tick { grid-row: 1 / span 3; padding-top: 2px; }
-        .head { grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; padding: 10px 16px; }
+        .tick { grid-row: 1 / span 3; padding-top: 1px; }
+        .head { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; padding: 8px 14px; font-size: 13px; }
         .head > :not(.tick) { grid-column: auto; }
         .head .tick { grid-row: auto; padding-top: 0; }
         .head .sort { display: none; }
         .sort-select, .count-label { display: block; }
         .sort-select { border: none; background: none; color: var(--quiet); font-size: 13px; text-align: right; }
-        .name { font-size: 16px; line-height: 1.35; }
-        .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 2px; }
-        .program { font-size: 13.5px; }
-        .due { flex-direction: row; gap: 6px; }
-        .due .rel { font-size: 13.5px; }
-        .status { margin-top: 8px; justify-self: start; }
-        .status select { font-size: 14px; padding: 6px 30px 6px 26px; }
-        .bar { bottom: 12px; flex-wrap: wrap; padding: 12px; gap: 8px; }
-        .bar .picked { flex: 1 1 auto; padding-left: 4px; }
-        .bar select { flex: 1 1 140px; font-size: 15px; }
-        .bar .done { flex: 1 1 120px; padding: 9px 16px; font-size: 15px; }
-        .toast { bottom: 140px; }
+        input[type="checkbox"] { width: 17px; height: 17px; }
+        .name { font-size: 14.5px; line-height: 1.35; }
+        .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 12px; }
+        .program { flex-direction: row; gap: 8px; font-size: 12.5px; }
+        .due { flex-direction: row; gap: 5px; font-size: 12.5px; }
+        .due .rel, .program .spr { font-size: 12.5px; }
+        .status { margin-top: 5px; }
+        .status select { font-size: 12.5px; padding: 3px 26px 3px 23px; }
+        .status::before { left: 10px; width: 6px; height: 6px; }
+        .bar { bottom: 10px; gap: 6px; padding: 8px 8px 8px 14px; font-size: 13.5px; }
+        .bar .clear { padding: 6px 4px; }
+        .bar select { min-width: 0; flex: 0 1 112px; padding: 6px 8px; font-size: 13.5px; }
+        .bar .done { padding: 7px 12px; font-size: 13.5px; }
+        .toast { bottom: 76px; }
       }
     </style>
   </head>

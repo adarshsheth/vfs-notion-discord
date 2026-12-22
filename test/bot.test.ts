@@ -111,8 +111,8 @@ describe("Discord requests", () => {
     expect(list.components[0].type).toBe(17);
     expect(texts(list)).toMatch(/Sprint 4.*3 open.*1 late/);
     expect(texts(list)).toMatch(/Late \(one\)/);
-    expect(texts(list)).toMatch(/🚨 Late/);
-    expect(texts(list)).toMatch(/Uplift · To Do/);
+    expect(texts(list)).toMatch(/\*\*Late\*\*/);
+    expect(texts(list)).toMatch(/days late  ·  Uplift  ·  To Do/);
     expect(texts(list)).not.toMatch(/Someone else/);
     const doneButtons = parts(list).filter((c) => c.type === 2 && c.label === "Done").map((c) => c.custom_id);
     expect(doneButtons).toEqual(["taskbot:v2:done:0:t-late", "taskbot:v2:done:0:t-soon", "taskbot:v2:done:0:t-none"]);
@@ -155,7 +155,7 @@ describe("Discord requests", () => {
   it("pages long lists and stays inside Discord's limits", () => {
     const tasks: Task[] = Array.from({ length: 20 }, (_, i) => ({
       id: `t${i}`, name: "*_[x]".repeat(40), status: "To Do", program: "Uplift",
-      deadline: { value: "2020-01-01", hasTime: false }, assigneeIds: [], assigneeNames: [],
+      deadline: { value: "2020-01-01", hasTime: false }, assigneeIds: [], assigneeNames: [], sprintIds: [],
     }));
     const statuses = [{ id: "s1", name: "To Do", isDone: false }];
     const member = { pageId: "r", name: "Sam", notionUserIds: [], discordId: "42", discordName: "", linkNotes: "" };
@@ -165,6 +165,17 @@ describe("Discord requests", () => {
     expect(texts(message)).toMatch(/page 3 of 3/);
     expect(cardTasks(message).map((t) => t.id)).toEqual(tasks.slice(2 * PAGE_SIZE).map((t) => t.id));
     expect(parts(message).find((c) => c.custom_id === "taskbot:v2:page:3").disabled).toBe(true);
+
+    // The busiest page: every deadline group, a task picked, and paging
+    const now = new Date("2026-06-15T12:00:00Z");
+    const due = (days: number | null) =>
+      days === null ? undefined : { value: new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10), hasTime: false };
+    const mixed: Task[] = [-3, -1, 2, 5, 20, 30, null, null, null, null].map((days, i) => ({
+      ...tasks[0], id: `m${i}`, deadline: due(days),
+    }));
+    const busiest = tasksCard(member, [{ id: "s", name: "Sprint 4" }], mixed, statuses, now, TZ, { page: 0, selectedId: "m0", notice: "x" });
+    expect(texts(busiest)).toMatch(/Late[\s\S]*Due this week[\s\S]*Later[\s\S]*No deadline/);
+    expect(parts(busiest).length).toBeLessThanOrEqual(40);
   });
 
   it("won't change someone else's task", async () => {
@@ -247,6 +258,7 @@ describe("Notion", () => {
       deadline: { value, hasTime: false },
       assigneeIds: [],
       assigneeNames: [],
+      sprintIds: [],
     });
     expect(isLate(due("2026-01-05"), now, TZ)).toBe(false);
     expect(isLate(due("2026-01-04"), now, TZ)).toBe(true);
@@ -526,13 +538,14 @@ describe("Deep View", () => {
   });
 
   it("gives a private link from the dashboard, or launches the Activity", async () => {
+    const original = settings.deepView;
+    settings.deepView = "link";
     const reply = await send({ type: 3, data: { custom_id: "taskbot:deep" } });
     expect(reply.json.data.flags).toBe(64);
     const url: string = reply.json.data.components[0].components[0].url;
     expect(url).toMatch(/^https:\/\/bot\.example\/deep\/#t=/);
     expect(await readLinkToken(env, url.split("#t=")[1])).toBe("42");
 
-    const original = settings.deepView;
     settings.deepView = "activity";
     try {
       expect((await send({ type: 3, data: { custom_id: "taskbot:deep" } })).json).toEqual({ type: 12 });
@@ -555,6 +568,15 @@ describe("Deep View", () => {
     expect((await call("board", "Link nonsense")).json.error).toMatch(/expired/);
     const stranger = await call("board", `Link ${await makeLinkToken(env, "7")}`);
     expect(stranger.json.notLinked).toBe(true);
+  });
+
+  it("shows tasks from every sprint when asked", async () => {
+    const link = `Link ${await makeLinkToken(env, "42")}`;
+    const { json } = await call("board?scope=all", link);
+    expect(json.scope).toBe("all");
+    expect(json.tasks.length).toBeGreaterThanOrEqual(3);
+    expect(json.tasks.find((t: any) => t.id === "t-late")).toMatchObject({ sprint: "Sprint 4", current: true });
+    expect((await call("board", link)).json.scope).toBe("current");
   });
 
   it("changes only the member's own tasks, a few at a time", async () => {

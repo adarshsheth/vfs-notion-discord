@@ -25,7 +25,7 @@ const STATUS = {
 export function taskPage(
   id: string,
   name: string,
-  options: { deadline?: string; assignee?: string; status?: string; completedOn?: string; teamMember?: string[]; program?: string } = {},
+  options: { deadline?: string; assignee?: string; status?: string; completedOn?: string; teamMember?: string[]; program?: string; sprints?: string[] } = {},
 ) {
   return {
     id,
@@ -37,6 +37,7 @@ export function taskPage(
       Deadline: { type: "date", date: options.deadline ? { start: options.deadline } : null },
       "Completed On": { type: "date", date: options.completedOn ? { start: options.completedOn } : null },
       "Team Member": { type: "relation", relation: (options.teamMember ?? []).map((id) => ({ id })) },
+      Sprint: { type: "relation", relation: (options.sprints ?? ["sprint-now"]).map((id) => ({ id })) },
     },
   };
 }

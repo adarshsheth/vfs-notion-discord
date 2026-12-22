@@ -57,7 +57,7 @@ Deep View works now as a private link (`deepView: "link"` in `bot.config.ts`). T
 
 The review is expected to take a couple of days. Once it's verified, set `deepView: "activity"` and push.
 
-**Status:** the Team was moved from the team account to Adarsh Sheth's personal account so he could verify his identity. Update this line when that changes.
+**Status:** the Team was moved from the team account to Adarsh Sheth's personal account so he could verify his identity. Discord verified the app on December 22, 2026, and Deep View now runs as an Activity (`deepView: "activity"`). Members need Discord's **Use Activities** permission in the channel to open it. Update this line when the owner changes.
 
 ### Handing over a verified Team
 

@@ -22,9 +22,12 @@ interface Task {
   deadline: { value: string; hasTime: boolean } | null;
   late: boolean;
   daysLeft: number | null;
+  sprint: string | null;
+  current: boolean;
 }
 interface Board {
   member: { name: string };
+  scope: Scope;
   sprint: string | null;
   statuses: Status[];
   doneStatusId: string | null;
@@ -41,7 +44,11 @@ document.documentElement.classList.toggle("in-discord", inDiscord);
 let auth = "";
 let sdk: DiscordSDK | undefined;
 let board: Board | null = null;
+type Scope = "current" | "all";
+const SCOPE_KEY = "deep-view-scope";
+
 const view = {
+  scope: (sessionStorage.getItem(SCOPE_KEY) === "all" ? "all" : "current") as Scope,
   when: "all" as "all" | "late" | "week" | "later" | "none",
   program: "all",
   search: "",
@@ -197,7 +204,7 @@ type SortKey = "deadline" | "name" | "program" | "status";
 function shownTasks(tasks: Task[]): Task[] {
   const search = view.search.trim().toLowerCase();
   const picked = tasks.filter((t) => {
-    if (search && !`${t.name} ${t.program ?? ""} ${t.status}`.toLowerCase().includes(search)) return false;
+    if (search && !`${t.name} ${t.program ?? ""} ${t.status} ${t.sprint ?? ""}`.toLowerCase().includes(search)) return false;
     if (view.when !== "all" && whenOf(t) !== view.when) return false;
     return view.program === "all" || t.program === view.program;
   });
@@ -327,13 +334,31 @@ function gauge(tasks: Task[]): HTMLElement[] {
   return [bar, legend];
 }
 
+async function switchScope(scope: Scope): Promise<void> {
+  if (!board || board.scope === scope) return;
+  view.scope = scope;
+  sessionStorage.setItem(SCOPE_KEY, scope);
+  view.selected.clear();
+  view.busy = true;
+  render();
+  await load(false);
+  view.busy = false;
+  render();
+}
+
 /** So the action bar only slides in when it first appears, not on every tick */
 let barShown = false;
 
 function render(): void {
   if (!board) return;
-  const { member, sprint, statuses, doneStatusId, tasks } = board;
+  const { member, sprint, statuses, doneStatusId, tasks, scope } = board;
   const late = tasks?.filter((t) => t.late).length ?? 0;
+  const scopeButton = (value: Scope, label: string) =>
+    el(
+      "button",
+      { "aria-pressed": String(scope === value), class: scope === value ? "on" : "", disabled: view.busy, onclick: () => switchScope(value) },
+      label,
+    );
   const top = el(
     "div",
     { class: "top" },
@@ -344,19 +369,31 @@ function render(): void {
       el(
         "p",
         { class: "sub" },
-        el("strong", {}, sprint ?? "No current sprint"),
+        el("strong", {}, scope === "all" ? "All sprints" : (sprint ?? "No current sprint")),
         tasks ? `, ${tasks.length} open ${tasks.length === 1 ? "task" : "tasks"}` : "",
         late ? el("span", { class: "late-count" }, `, ${late} late`) : "",
       ),
     ),
-    el("button", { class: "refresh", onclick: () => load(false), disabled: view.busy }, view.busy ? "Saving…" : "Refresh"),
+    el(
+      "div",
+      { class: "actions" },
+      el(
+        "div",
+        { class: "scope", role: "group", "aria-label": "Which sprints" },
+        scopeButton("current", sprint ? "This sprint" : "Current sprint"),
+        scopeButton("all", "All sprints"),
+      ),
+      el("button", { class: "refresh", onclick: () => load(false), disabled: view.busy }, view.busy ? "Saving…" : "Refresh"),
+    ),
   );
-  if (tasks === null) {
-    app.replaceChildren(top, el("p", { class: "empty" }, "There's no current sprint in Notion right now."));
-    return;
-  }
-  if (!tasks.length) {
-    app.replaceChildren(top, el("p", { class: "empty" }, "Nothing open this sprint. Enjoy it."));
+  if (tasks === null || !tasks.length) {
+    const text =
+      tasks === null
+        ? "There's no current sprint in Notion right now. Switch to All sprints to see everything assigned to you."
+        : scope === "all"
+          ? "Nothing open in any sprint."
+          : "Nothing open this sprint. Switch to All sprints to see tasks from other sprints.";
+    app.replaceChildren(top, el("p", { class: "empty" }, text));
     return;
   }
 
@@ -465,7 +502,12 @@ function render(): void {
       el(
         "div",
         { class: "meta" },
-        el("span", { class: "program" }, task.program ?? ""),
+        el(
+          "span",
+          { class: "program" },
+          el("span", {}, task.program ?? ""),
+          scope === "all" ? el("span", { class: `spr${task.current ? " now" : ""}` }, task.sprint ?? "No sprint") : null,
+        ),
         el("span", { class: `due${tone}` }, el("span", { class: "when" }, dateText(task)), relativeText(task) ? el("span", { class: "rel" }, relativeText(task)) : null),
       ),
       statusPill(task, statuses),
@@ -511,7 +553,7 @@ function render(): void {
 
 async function load(first: boolean): Promise<void> {
   try {
-    const data = await api<Board & { notLinked?: boolean; message?: string }>("board");
+    const data = await api<Board & { notLinked?: boolean; message?: string }>(`board?scope=${view.scope}`);
     if (data.notLinked) {
       message("Not linked yet", data.message ?? "Ask a server admin to link you.");
       return;

@@ -11,7 +11,7 @@ import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
 import { API } from "./discord.ts";
 import { errorMessage, notionFor } from "./interactions.ts";
-import { isLate, taskUrl } from "./notion.ts";
+import { daysUntil, isLate, taskUrl } from "./notion.ts";
 import type { Notion, RosterEntry, StatusOption, Task } from "./notion.ts";
 import { addDays } from "./brief.ts";
 
@@ -130,21 +130,15 @@ export interface BoardTask {
   late: boolean;
   /** Days until a date-only deadline, in the team's timezone. Negative when late. */
   daysLeft: number | null;
+  /** The sprint's name; only filled in on the board */
+  sprint: string | null;
+  /** Whether the task is in the current sprint */
+  current: boolean;
 }
 
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-}
-
-export function boardTask(task: Task, now: Date, timezone: string, today: string): BoardTask {
+export function boardTask(task: Task, now: Date, timezone: string, _today?: string): BoardTask {
   const deadline = task.deadline ?? null;
-  let daysLeft: number | null = null;
-  if (deadline) {
-    const day = deadline.hasTime
-      ? new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(deadline.value))
-      : deadline.value.slice(0, 10);
-    daysLeft = daysBetween(today, day);
-  }
+  const daysLeft = daysUntil(task, now, timezone);
   return {
     id: task.id,
     name: task.name,
@@ -154,6 +148,8 @@ export function boardTask(task: Task, now: Date, timezone: string, today: string
     deadline,
     late: isLate(task, now, timezone),
     daysLeft,
+    sprint: null,
+    current: false,
   };
 }
 
@@ -161,17 +157,41 @@ function doneStatus(statuses: StatusOption[]): StatusOption | undefined {
   return statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
 }
 
-async function board(notion: Notion, member: RosterEntry) {
-  const [sprints, schemas] = await Promise.all([notion.currentSprints(), notion.schemas()]);
-  const tasks = sprints.length ? await notion.unfinishedTasks(sprints.map((s) => s.id), member.notionUserIds) : null;
+export type Scope = "current" | "all";
+
+async function board(notion: Notion, member: RosterEntry, scope: Scope) {
+  const [current, schemas, every] = await Promise.all([
+    notion.currentSprints(),
+    notion.schemas(),
+    scope === "all" ? notion.allSprints() : Promise.resolve([]),
+  ]);
+  const currentIds = new Set(current.map((s) => s.id));
+  const names = new Map([...every, ...current].map((s) => [s.id, s.name]));
+  const tasks =
+    scope === "all"
+      ? await notion.unfinishedTasks("any", member.notionUserIds)
+      : current.length
+        ? await notion.unfinishedTasks([...currentIds], member.notionUserIds)
+        : null;
+  const newest = every.map((s) => s.id);
+  const pickSprint = (ids: string[]) =>
+    ids.find((id) => currentIds.has(id)) ??
+    ids.filter((id) => names.has(id)).sort((a, b) => newest.indexOf(a) - newest.indexOf(b))[0];
   const now = new Date();
   const today = notion.today(now);
   return {
     member: { name: member.name },
-    sprint: sprints.map((s) => s.name).join(" & ") || null,
+    scope,
+    sprint: current.map((s) => s.name).join(" & ") || null,
     statuses: schemas.tasks.statuses,
     doneStatusId: doneStatus(schemas.tasks.statuses)?.id ?? null,
-    tasks: tasks?.map((task) => boardTask(task, now, notion.timezone, today)) ?? null,
+    tasks:
+      tasks?.map((task) => ({
+        ...boardTask(task, now, notion.timezone, today),
+        // A task in several sprints shows the current one, else the newest
+        sprint: names.get(pickSprint(task.sprintIds) ?? "") ?? null,
+        current: task.sprintIds.some((id) => currentIds.has(id)),
+      })) ?? null,
     today,
     weekEnd: addDays(today, 7),
   };
@@ -207,7 +227,10 @@ export async function handleDeepApi(request: Request, env: Env, route: string): 
       });
     }
 
-    if (route === "board" && request.method === "GET") return reply(await board(notion, entry));
+    if (route === "board" && request.method === "GET") {
+      const scope: Scope = new URL(request.url).searchParams.get("scope") === "all" ? "all" : "current";
+      return reply(await board(notion, entry, scope));
+    }
 
     if (route === "set" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { taskIds?: unknown; statusId?: unknown };

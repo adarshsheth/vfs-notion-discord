@@ -200,6 +200,8 @@ export interface Task {
   /** Notion's names for the assignees, where the connection can see them */
   assigneeNames: string[];
   completedOn?: string;
+  /** The sprints the task is in */
+  sprintIds: string[];
 }
 
 export interface Sprint {
@@ -226,6 +228,14 @@ export function isLate(task: Task, now: Date, timezone: string): boolean {
   return todayIn(timezone, now) > task.deadline.value;
 }
 
+/** Days from today until the deadline's day, in the team's timezone: negative when it's past, null with no deadline. */
+export function daysUntil(task: Task, now: Date, timezone: string): number | null {
+  if (!task.deadline) return null;
+  const { value, hasTime } = task.deadline;
+  const day = hasTime ? todayIn(timezone, new Date(value)) : value.slice(0, 10);
+  return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${todayIn(timezone, now)}T00:00:00Z`)) / 86_400_000);
+}
+
 function deadlineSortKey(task: Task): number {
   if (!task.deadline) return Infinity;
   const { value, hasTime } = task.deadline;
@@ -247,6 +257,7 @@ export function parseTask(page: Json, schema: TasksSchema): Task {
     assigneeIds: people.map((p) => p.id),
     assigneeNames: people.map((p) => p.name).filter(Boolean),
     completedOn: completed ? completed.slice(0, 10) : undefined,
+    sprintIds: (props[schema.sprint]?.relation ?? []).map((r: Json) => r.id),
   };
 }
 
@@ -452,12 +463,22 @@ export class Notion {
       .map(toSprint);
   }
 
+  /** Every sprint, with names, newest first as Notion returns them by creation. */
+  async allSprints(): Promise<Sprint[]> {
+    const { sprints } = await this.schemas();
+    const pages = await this.query(sprints.sourceId, { sorts: [{ timestamp: "created_time", direction: "descending" }] });
+    return pages.map((page) => ({
+      id: page.id,
+      name: (sprints.title && plainText(page.properties[sprints.title])) || "Untitled sprint",
+    }));
+  }
+
   async currentSprintIds(): Promise<string[]> {
     return (await this.currentSprints()).map((sprint) => sprint.id);
   }
 
-  /** Unfinished tasks in these sprints, optionally only those assigned to these people. */
-  async unfinishedTasks(sprintIds: string[], assigneeIds?: string[]): Promise<Task[]> {
+  /** Unfinished tasks in these sprints ("any": in any sprint or none), optionally only those assigned to these people. */
+  async unfinishedTasks(sprintIds: string[] | "any", assigneeIds?: string[]): Promise<Task[]> {
     const { tasks: schema } = await this.schemas();
     if (!sprintIds.length || assigneeIds?.length === 0) return [];
     const filter = {
@@ -465,7 +486,9 @@ export class Notion {
         ...(assigneeIds
           ? [{ or: assigneeIds.map((id) => ({ property: schema.assignee, people: { contains: id } })) }]
           : []),
-        { or: sprintIds.map((id) => ({ property: schema.sprint, relation: { contains: id } })) },
+        ...(sprintIds === "any"
+          ? []
+          : [{ or: sprintIds.map((id) => ({ property: schema.sprint, relation: { contains: id } })) }]),
         ...schema.statuses
           .filter((s) => s.isDone)
           .map((s) => ({ property: schema.status, status: { does_not_equal: s.name } })),

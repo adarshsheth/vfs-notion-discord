@@ -29,7 +29,7 @@ const config: BotConfig = {
 	 *               team and App Testers can open it, and only in servers with fewer
 	 *               than 25 members. See HANDOVER.md, "Deep View as an Activity".
 	 */
-	deepView: "link",
+	deepView: "activity",
 
 	/**
 	 * The names of the columns the bot uses in your Notion databases. If you rename a
