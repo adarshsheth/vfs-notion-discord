@@ -1,0 +1,74 @@
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ *  BOT SETTINGS: edit this file to customise the bot.
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * Nothing secret goes here; tokens live in Cloudflare (see README). After you change
+ * this file, commit and push it to GitHub. If auto-deploy is set up, the bot updates
+ * itself within a couple of minutes. Otherwise run `npm run deploy`.
+ *
+ * Run `npm run check` to test your changes against Notion and Discord first.
+ */
+
+import type { BotConfig } from "./src/settings.ts";
+
+const config: BotConfig = {
+	/**
+	 * The team's timezone, in Region/City form. Used for brief times, "today", and
+	 * deciding when a task is late. Central time is "America/Chicago".
+	 */
+	timezone: "America/Chicago",
+
+	/**
+	 * The names of the columns the bot uses in your Notion databases. If you rename a
+	 * column in Notion, rename it here too. Capitalisation doesn't matter.
+	 */
+	notion: {
+		tasks: {
+			status: "Status",
+			assignee: "Assignee",
+			sprint: "Sprint",
+			program: "Program",
+			deadline: "Deadline",
+			completedOn: "Completed On",
+		},
+		discordIds: {
+			notionUser: "Notion User",
+			discordId: "Discord ID",
+		},
+	},
+
+	/**
+	 * Weekly briefs: a summary of a sub-team's tasks, posted to a Discord channel on a
+	 * schedule. Add, remove or copy entries as you like. A brief with no channel is off.
+	 *
+	 *   name      Shown as the brief's heading, and in /preview_brief.
+	 *   programs  Which Program values to include, exactly as spelled in Notion.
+	 *             Leave it out to include every program.
+	 *   channel   The Discord channel ID. In Discord: User Settings > Advanced >
+	 *             Developer Mode on, then right-click the channel > Copy Channel ID.
+	 *   days      Which days to post: "Monday" … "Sunday". Several are fine.
+	 *   time      When to post, 24-hour "HH:MM" in the timezone above. The bot checks
+	 *             every 15 minutes, so it posts within 15 minutes of this time.
+	 *
+	 * Optional:
+	 *   show          Which parts to include, in order. Default: all four.
+	 *                 "late"     open tasks past their deadline
+	 *                 "dueSoon"  open tasks due in the next lookAheadDays days
+	 *                 "people"   how many open tasks each person has
+	 *                 "finished" tasks completed in the last lookBackDays days
+	 *   lookAheadDays Default 7.
+	 *   lookBackDays  Default 7.
+	 *   pingPeople    true to notify people who have late tasks. Default false: names
+	 *                 are shown, but nobody gets a notification.
+	 */
+	briefs: [
+		{name: "Uplift", programs: ["Uplift"], channel: "1584355627801780266", days: ["Monday"], time: "09:00"},
+		{name: "A3M", programs: ["A3M"], channel: "", days: ["Monday"], time: "09:00"},
+		{name: "Business", programs: ["Business"], channel: "", days: ["Monday"], time: "09:00"},
+		{name: "VFD", programs: ["VFD"], channel: "", days: ["Monday"], time: "09:00"},
+		{name: "Evair", programs: ["Evair"], channel: "", days: ["Monday"], time: "09:00"},
+	],
+};
+
+export default config;

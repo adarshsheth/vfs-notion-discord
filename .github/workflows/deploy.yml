@@ -1,0 +1,40 @@
+# Deploys the bot to Cloudflare whenever main changes, e.g. after editing bot.config.ts.
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   an account API token using the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  the team account's ID, from the Workers & Pages page
+# Without them it still runs the tests, then skips the deploy. See README "Updating the bot".
+# This only uploads the code and bot.config.ts. Tokens stay as Cloudflare secrets.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check bot.config.ts
+        run: node -e "import('./src/settings.ts').then(async ({ configProblems }) => { const p = configProblems((await import('./bot.config.ts')).default); if (p.length) { p.forEach((x) => console.log('::error file=bot.config.ts::' + x)); process.exit(1); } })"
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Skipped deploying: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets to turn it on."
+            exit 0
+          fi
+          npx wrangler deploy

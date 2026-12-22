@@ -1,0 +1,10 @@
+{
+  // Settings and tokens are stored as Cloudflare secrets by `npm run setup`, not here.
+  "name": "notion-task-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Fills in "Completed On" and "Team Member" for changes made in Notion itself
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "observability": { "enabled": true }
+}

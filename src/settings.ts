@@ -1,0 +1,95 @@
+/** The shape of bot.config.ts, and checks that it's filled in correctly. */
+
+import { isTimezone } from "./config.ts";
+
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+export type Day = (typeof DAYS)[number];
+
+export const SECTIONS = ["late", "dueSoon", "people", "finished"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+export interface Brief {
+  name: string;
+  programs?: string[];
+  channel: string;
+  days: Day[];
+  time: string;
+  show?: Section[];
+  lookAheadDays?: number;
+  lookBackDays?: number;
+  pingPeople?: boolean;
+}
+
+export interface PropertyNames {
+  tasks: {
+    status: string;
+    assignee: string;
+    sprint: string;
+    program: string;
+    deadline: string;
+    completedOn: string;
+  };
+  discordIds: {
+    notionUser: string;
+    discordId: string;
+  };
+}
+
+export interface BotConfig {
+  timezone: string;
+  notion: PropertyNames;
+  briefs: Brief[];
+}
+
+export const DEFAULT_NAMES: PropertyNames = {
+  tasks: {
+    status: "Status",
+    assignee: "Assignee",
+    sprint: "Sprint",
+    program: "Program",
+    deadline: "Deadline",
+    completedOn: "Completed On",
+  },
+  discordIds: { notionUser: "Notion User", discordId: "Discord ID" },
+};
+
+/** Minutes after midnight, or undefined if it isn't "HH:MM". */
+export function parseTime(time: string): number | undefined {
+  const match = time.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return undefined;
+  const [hours, minutes] = [Number(match[1]), Number(match[2])];
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : undefined;
+}
+
+/** Problems with bot.config.ts that don't need Notion or Discord to spot. */
+export function configProblems(config: BotConfig): string[] {
+  const problems: string[] = [];
+  if (!isTimezone(config.timezone)) {
+    problems.push(`timezone "${config.timezone}" isn't a Region/City timezone, e.g. America/Chicago.`);
+  }
+  const names = new Set<string>();
+  for (const brief of config.briefs) {
+    const where = `Brief "${brief.name}"`;
+    if (!brief.name?.trim()) problems.push("A brief has no name.");
+    else if (names.has(brief.name.toLowerCase())) problems.push(`${where} appears twice. Give each brief its own name.`);
+    names.add(brief.name?.toLowerCase());
+    if (brief.channel && !/^\d{17,20}$/.test(brief.channel)) {
+      problems.push(`${where}: channel should be a channel ID, a long number. See the notes in bot.config.ts.`);
+    }
+    if (!brief.days?.length) problems.push(`${where}: days is empty.`);
+    for (const day of brief.days ?? []) {
+      if (!DAYS.includes(day)) problems.push(`${where}: "${day}" isn't a day. Use Monday, Tuesday, …`);
+    }
+    if (parseTime(brief.time ?? "") === undefined) problems.push(`${where}: time "${brief.time}" should be like "09:00" or "17:30".`);
+    for (const section of brief.show ?? []) {
+      if (!SECTIONS.includes(section)) problems.push(`${where}: show has "${section}", which should be one of ${SECTIONS.join(", ")}.`);
+    }
+    for (const key of ["lookAheadDays", "lookBackDays"] as const) {
+      const value = brief[key];
+      if (value !== undefined && !(Number.isInteger(value) && value >= 1 && value <= 60)) {
+        problems.push(`${where}: ${key} should be a whole number of days from 1 to 60.`);
+      }
+    }
+  }
+  return problems;
+}

@@ -1,0 +1,140 @@
+/** A pretend Notion and Discord, so tests run the real code without the internet. */
+
+export const TASKS_DB = "a".repeat(32);
+export const ROSTER_DB = "b".repeat(32);
+
+const text = (value: string) => (value ? [{ plain_text: value }] : []);
+
+const STATUS = {
+  type: "status",
+  status: {
+    options: [
+      { id: "s1", name: "To Do" },
+      { id: "s2", name: "In Progress" },
+      { id: "s3", name: "Done" },
+      { id: "s4", name: "Cancelled" },
+    ],
+    groups: [
+      { name: "To-do", option_ids: ["s1"] },
+      { name: "In progress", option_ids: ["s2"] },
+      { name: "Complete", option_ids: ["s3", "s4"] },
+    ],
+  },
+};
+
+export function taskPage(
+  id: string,
+  name: string,
+  options: { deadline?: string; assignee?: string; status?: string; completedOn?: string; teamMember?: string[]; program?: string } = {},
+) {
+  return {
+    id,
+    properties: {
+      Name: { type: "title", title: text(name) },
+      Status: { type: "status", status: { name: options.status ?? "To Do" } },
+      Assignee: { type: "people", people: [{ id: options.assignee ?? "u1" }] },
+      Program: { type: "select", select: { name: options.program ?? "Uplift" } },
+      Deadline: { type: "date", date: options.deadline ? { start: options.deadline } : null },
+      "Completed On": { type: "date", date: options.completedOn ? { start: options.completedOn } : null },
+      "Team Member": { type: "relation", relation: (options.teamMember ?? []).map((id) => ({ id })) },
+    },
+  };
+}
+
+export function rosterPage(id: string, name: string, discordId: string, user = "u1") {
+  return {
+    id,
+    properties: {
+      Name: { type: "title", title: text(name) },
+      "Notion User": { type: "people", people: user ? [{ id: user }] : [] },
+      "Discord ID": { type: "rich_text", rich_text: text(discordId) },
+    },
+  };
+}
+
+export class FakeNotion {
+  requests: { method: string; path: string; body: any }[] = [];
+  sources: Record<string, any> = {
+    tasks: {
+      Name: { type: "title" },
+      Status: STATUS,
+      Assignee: { type: "people" },
+      Program: { type: "select", select: { options: [{ name: "Uplift" }, { name: "A3M" }] } },
+      Sprint: { type: "relation", relation: { data_source_id: "sprints" } },
+      "Team Member": { type: "relation", relation: { data_source_id: "roster" } },
+      Deadline: { type: "date" },
+      "Completed On": { type: "date" },
+    },
+    roster: { Name: { type: "title" }, "Notion User": { type: "people" }, "Discord ID": { type: "rich_text" } },
+    sprints: {
+      "Sprint name": { type: "title" },
+      "Sprint status": { type: "status", status: { options: [{ name: "Current" }, { name: "Past" }] } },
+    },
+  };
+  rows: Record<string, any[]> = {
+    tasks: [
+      taskPage("t-none", "No deadline"),
+      taskPage("t-late", "Late [one]", { deadline: "2020-01-01" }),
+      taskPage("t-soon", "Later", { deadline: "2999-01-01T10:00:00.000-05:00" }),
+      taskPage("t-other", "Someone else's", { assignee: "u9" }),
+    ],
+    roster: [rosterPage("r1", "Sam", "42"), rosterPage("r2", "Alex", "", "u2")],
+    sprints: [{ id: "sprint-now", properties: { "Sprint name": { type: "title", title: text("Sprint 4") } } }],
+  };
+  /** Lets a test pick which rows a query returns, by data source. */
+  filters: Record<string, (row: any, body: any) => boolean> = {};
+
+  handle = async (url: string, init?: RequestInit): Promise<Response> => {
+    const path = url.replace("https://api.notion.com/v1/", "");
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(init.body as string) : undefined;
+    this.requests.push({ method, path, body });
+    const [kind, id, action] = path.split("/");
+    if (kind === "databases") {
+      const name = { [TASKS_DB]: "tasks", [ROSTER_DB]: "roster" }[id];
+      if (!name) return Response.json({ code: "object_not_found" }, { status: 404 });
+      return Response.json({ data_sources: [{ id: name }] });
+    }
+    if (kind === "data_sources" && !action) return Response.json({ id, properties: this.sources[id] });
+    if (kind === "data_sources") {
+      let rows = this.rows[id];
+      const wanted = body?.filter?.rich_text?.equals;
+      if (wanted !== undefined) rows = rows.filter((r) => r.properties["Discord ID"].rich_text[0]?.plain_text === wanted);
+      if (id === "tasks") rows = rows.filter((r) => this.matches(r, body?.filter));
+      // One row per page, so pagination is always exercised
+      const start = Number(body?.start_cursor ?? 0);
+      const more = start + 1 < rows.length;
+      return Response.json({ results: rows.slice(start, start + 1), has_more: more, next_cursor: more ? String(start + 1) : null });
+    }
+    if (kind === "pages" && method === "GET") {
+      return Response.json(this.rows.tasks.find((row) => row.id === id));
+    }
+    return Response.json({});
+  };
+
+  /** Just enough of Notion's filter language for these tests. */
+  matches(row: any, filter: any): boolean {
+    if (!filter) return true;
+    if (filter.and) return filter.and.every((f: any) => this.matches(row, f));
+    if (filter.or) return filter.or.every((f: any) => this.matches(row, f)) || filter.or.some((f: any) => this.matches(row, f));
+    const prop = row.properties[filter.property];
+    if (filter.people?.contains) return prop.people.some((p: any) => p.id === filter.people.contains);
+    if (filter.people?.is_not_empty) return prop.people.length > 0;
+    if (filter.relation?.contains) return true;
+    if (filter.relation?.is_empty) return prop.relation.length === 0;
+    if (filter.status?.does_not_equal) return prop.status.name !== filter.status.does_not_equal;
+    if (filter.status?.equals) return prop.status.name === filter.status.equals;
+    if (filter.date?.is_empty) return !prop.date;
+    if (filter.date?.is_not_empty) return !!prop.date;
+    if (filter.date?.on_or_after) return !!prop.date && prop.date.start >= filter.date.on_or_after;
+    return true;
+  }
+
+  last(method: string, start: string) {
+    return [...this.requests].reverse().find((r) => r.method === method && r.path.startsWith(start))?.body;
+  }
+
+  updates() {
+    return this.requests.filter((r) => r.method === "PATCH").map((r) => [r.path, r.body.properties]);
+  }
+}
