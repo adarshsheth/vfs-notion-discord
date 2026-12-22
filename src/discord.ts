@@ -3,15 +3,18 @@
 export const API = "https://discord.com/api/v10";
 const USER_AGENT = "DiscordBot (notion-task-bot, 1.0)";
 
-export const InteractionType = { Ping: 1, Command: 2, Component: 3, Autocomplete: 4 } as const;
+export const InteractionType = { Ping: 1, Command: 2, Component: 3, Autocomplete: 4, ModalSubmit: 5 } as const;
 export const ResponseType = {
   Pong: 1,
   Message: 4,
   DeferredMessage: 5,
   DeferredUpdate: 6,
   Autocomplete: 8,
+  Modal: 9,
 } as const;
 export const EPHEMERAL = 1 << 6;
+/** Discord's newer message layout: boxes, sections and buttons beside text. No embeds. */
+export const IS_COMPONENTS_V2 = 1 << 15;
 /** Manage Server */
 export const ADMIN_PERMISSION = String(1 << 5);
 /** View Channels + Send Messages + Embed Links */

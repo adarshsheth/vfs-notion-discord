@@ -32,6 +32,10 @@ export interface PropertyNames {
   discordIds: {
     notionUser: string;
     discordId: string;
+    /** Optional: /link_all writes each person's Discord name here */
+    discordName?: string;
+    /** Optional: /link_all explains here how each row was matched, or why it wasn't */
+    linkNotes?: string;
   };
 }
 
@@ -50,7 +54,7 @@ export const DEFAULT_NAMES: PropertyNames = {
     deadline: "Deadline",
     completedOn: "Completed On",
   },
-  discordIds: { notionUser: "Notion User", discordId: "Discord ID" },
+  discordIds: { notionUser: "Notion User", discordId: "Discord ID", discordName: "Discord Name", linkNotes: "Link Notes" },
 };
 
 /** Minutes after midnight, or undefined if it isn't "HH:MM". */

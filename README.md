@@ -1,6 +1,6 @@
 # Notion tasks in Discord
 
-- **My tasks:** click **View My Tasks** in Discord to get a private list of your open Notion tasks for the current sprint. You can change a task's status right there.
+- **My tasks:** click **View My Tasks** in Discord to get a private card of your open Notion tasks for the current sprint. Each task has a **Done** button, **Mark several done** opens a pop-up with a checkbox per task, and a menu changes a task to any other status.
 - **Weekly briefs:** each sub-team gets a summary of its tasks, posted to its own channel on its own schedule.
 - **Housekeeping:** every 15 minutes the bot fills in Notion's **Completed On** and **Team Member** columns, so the Deadline Health and On-Time Rate formulas work.
 
@@ -15,7 +15,7 @@ Notion stays the source of truth. The bot runs free on Cloudflare Workers, so no
 | Tokens, which Discord server, which Notion databases | Cloudflare secrets, plus `.env` on whoever ran setup | `npm run setup`. Press Enter to keep anything that hasn't changed |
 | Timezone, Notion column names, weekly briefs (sub-team, channel, day, time, contents) | [`bot.config.ts`](bot.config.ts), in this repo | Edit it, then push to GitHub. See [Updating the bot](#updating-the-bot) |
 | Which channel has the **View My Tasks** button | Wherever you ran `/deploy_dashboard` | Run `/deploy_dashboard` in the new channel and delete the old message |
-| Who is who | The Discord ID database in Notion | Add a row, then `/link_member` |
+| Who is who | The Discord ID database in Notion | Add a row, then `/link_all` or `/link_member` |
 | Programs, sprints, views, formulas | Notion | Edit them in Notion. If you add a program, add a brief for it in `bot.config.ts` too |
 | Who can use the admin commands | Discord: **Server Settings > Integrations >** the bot | Commands need **Manage Server** by default. You can allow other roles or channels there |
 
@@ -46,7 +46,9 @@ Each column needs the right type. If yours has a different name, put that name i
 | | Team Member | Relation to the Discord ID database | Optional, the bot fills it in, for On-Time Rate |
 | **Discord ID** | Name | Title | Yes, the person's name |
 | | Notion User | Person | Yes |
-| | Discord ID | **Text** (not Number, which corrupts long IDs) | Yes, `/link_member` fills it in |
+| | Discord ID | **Text** (not Number, which corrupts long IDs) | Yes, `/link_all` or `/link_member` fills it in |
+| | Discord Name | Text | Optional, `/link_all` writes each person's Discord name here |
+| | Link Notes | Text | Optional, `/link_all` explains here how each row was matched, or why it wasn't |
 | **Sprints** | A status with a `Current` option, or a `Dates` date range | Status or Date | Yes |
 
 Every status in Notion's **Complete** group counts as finished.
@@ -57,7 +59,7 @@ The VFS databases are already set up this way. They also have a **Deadline Healt
 
 1. Make a Discord account with the team email and turn on two-factor authentication for it. Signed in as that account, create a Team on the [Teams page](https://discord.com/developers/teams). Then invite current members' own accounts as **Admin**. A Team has exactly one owner, and only the owner can hand it over, so the owner should be the account that never leaves.
 2. On the [Applications page](https://discord.com/developers/applications), click **New Application** and choose that Team, **not Personal**. If you already made the app under your own account, use **General Information > Transfer App to Team**.
-3. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Then click **Reset Token** and copy the token.
+3. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Turn on **Server Members Intent**, which `/link_all` needs to read the member list, and click **Save Changes**. Then click **Reset Token** and copy the token.
 
 ### 3. Create the Notion connection
 
@@ -90,8 +92,12 @@ Setup also writes everything to `.env` on your computer. Save that file in the t
 ### 5. Turn it on in Discord
 
 1. Add a row to the Discord ID database for each person, with their name and their **Notion User**. Leave **Discord ID** empty.
-2. Run `/link_member` for each person and pick their row from the list. Unlinked people are listed first. If someone who isn't linked clicks the button, the bot tells them to ask an admin.
-3. Run `/deploy_dashboard` in the channel where you want the button, then pin the message. Everyone sees the button, but each person's task list is private to them.
+2. Run `/link_all`. It links every row whose name matches exactly one person's name in the server, and writes what it found in **Discord Name** and **Link Notes**:
+   - It tries each member's server nickname, display name and username. Capitals, accents, punctuation and tags like `(Uplift)` or `| Uplift` are ignored.
+   - It never changes a row that's already linked, and never links a row when the match isn't certain. Two members with the same name, two rows with the same name, or no match at all are written in **Link Notes** instead.
+   - It updates up to 35 rows at a time. If there are more, click **Continue**. Running it again is safe, and only changes what's different.
+3. Sort out the rest with `/link_member`: pick the person, then their row. Unlinked people are listed first. You can also ask people to set their server nickname to their name in Notion, then run `/link_all` again. If someone who isn't linked clicks the button, the bot tells them to ask an admin.
+4. Run `/deploy_dashboard` in the channel where you want the button, then pin the message. Everyone sees the button, but each person's task list is private to them.
 
 You don't tell the bot about channels: it posts the dashboard wherever you run `/deploy_dashboard`. If that channel or its category is private, give the bot's role **View Channel**, **Send Messages** and **Embed Links** there. Do the same in each brief's channel.
 
@@ -132,7 +138,7 @@ Either way, if an update adds or changes a slash command, the bot registers it i
 
 | Job | How |
 |---|---|
-| Someone joins | Add a row to the Discord ID database with their name and Notion User, then `/link_member` |
+| Someone joins | Add a row to the Discord ID database with their name and Notion User, then `/link_all` or `/link_member` |
 | Someone leaves | Delete their row in the Discord ID database |
 | Add or change a weekly brief | Edit `briefs` in `bot.config.ts`, then push |
 | Rename a Notion column | Rename it in the `notion` section of `bot.config.ts` too, then push |
@@ -151,6 +157,7 @@ Either way, if an update adds or changes a slash command, the bot registers it i
   - fills in **Team Member** from **Assignee**.
 
   It makes at most 35 changes per run because of Cloudflare's free-plan limit, so a big backlog catches up over a few runs. It doesn't update **Team Member** when a task is reassigned. Change that by hand.
+- The task card shows 8 tasks per page, because Discord allows 40 buttons, menus and text blocks per message. Use ◀ ▶ for more. **Mark several done** lists the tasks on the current page, up to Discord's limit of 10 checkboxes.
 - Briefs and task lists only include tasks in the sprint marked **Current**. A brief's "finished" list includes any task with a recent **Completed On** date.
 - The free plan allows 100,000 requests a day, shared with any other Workers on the account. This bot uses a few per click, and about 100 a day on its own.
 - Commands only exist in your server, and the Worker ignores clicks from anywhere else.

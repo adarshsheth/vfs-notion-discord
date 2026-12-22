@@ -34,6 +34,7 @@ Store the team account's password, two-factor codes and recovery codes in the pa
   - Notion: your connection > **Configuration** > refresh the API token
 - [ ] Put the `.env` file in the repo folder, run `npm install` and `npm run setup`, and paste the new tokens. Press Enter to keep everything else. When setup asks about Cloudflare, make sure it names the team account.
 - [ ] Click **View My Tasks** in Discord, and run `/preview_brief`, to confirm it works.
+- [ ] Run `/link_all` for anyone new, and check **Link Notes** in the Discord ID database for rows it couldn't link.
 - [ ] Save the new `.env` in the password manager.
 - [ ] Remove the person who left from the Discord Team, Cloudflare and the Notion workspace.
 - [ ] If the person leaving knew the team account's password, change it and save the new one.

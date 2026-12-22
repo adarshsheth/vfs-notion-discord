@@ -27,6 +27,11 @@ export const COMMANDS = [
     ],
   },
   {
+    name: "link_all",
+    description: "Link everyone whose Discord name matches their name in the Discord ID database",
+    default_member_permissions: ADMIN_PERMISSION,
+  },
+  {
     name: "preview_brief",
     description: "See a weekly brief now, privately, or post it to its channel",
     default_member_permissions: ADMIN_PERMISSION,

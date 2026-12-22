@@ -4,9 +4,24 @@ import settings from "../bot.config.ts";
 import { briefMessage, findBrief, loadBriefData, postBrief } from "./brief.ts";
 import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
-import { dashboardMessage, escapeMarkdown, linkText, PICK_STATUS, PICK_TASK, REFRESH, shorten, taskComponents, tasksEmbed, VIEW_BUTTON } from "./dashboard.ts";
-import { discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
+import {
+  Action,
+  bulkDoneModal,
+  cardTasks,
+  checkedTasks,
+  dashboardMessage,
+  escapeMarkdown,
+  noticeCard,
+  parseCardId,
+  shorten,
+  tasksCard,
+  VIEW_BUTTON,
+} from "./dashboard.ts";
+import type { CardOptions } from "./dashboard.ts";
+import { ADMIN_PERMISSION, discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
+import { linkAll } from "./linkall.ts";
 import { Notion, NotionError } from "./notion.ts";
+import type { RosterEntry, StatusOption } from "./notion.ts";
 
 type Interaction = any;
 interface Context {
@@ -14,6 +29,7 @@ interface Context {
 }
 
 const NO_MENTIONS = { parse: [] };
+const LINK_ALL_CONTINUE = "taskbot:linkall";
 
 export function json(data: unknown): Response {
   return Response.json(data);
@@ -79,31 +95,46 @@ function later(
   );
 }
 
-/** The member's private task list, ready to send. */
-export async function myTasks(env: Env, discordId: string, selectedId?: string, notice?: string) {
+/** The member's private task card, ready to send. */
+export async function myTasks(env: Env, discordId: string, options: CardOptions = {}) {
   const notion = notionFor(env);
   const member = await notion.findMember(discordId);
   if (!member) {
-    return {
-      content:
-        "You're not linked to Notion yet. Ask a server admin to run `/link_member` and pick you.\n" +
+    return noticeCard(
+      "You're not linked to Notion yet. Ask a server admin to run `/link_member` and pick you.\n" +
         `Your Discord ID is \`${discordId}\`.`,
-      embeds: [],
-      components: [],
-    };
+    );
   }
   if (!member.notionUserIds.length) {
-    return {
-      content: "Your row in the Discord ID database has no **Notion User**. Ask a server admin to fill it in.",
-      embeds: [],
-      components: [],
-    };
+    return noticeCard("Your row in the Discord ID database has no **Notion User**. Ask a server admin to fill it in.");
   }
-  const [tasks, schemas] = await Promise.all([notion.openTasks(member), notion.schemas()]);
+  const [sprints, schemas] = await Promise.all([notion.currentSprints(), notion.schemas()]);
+  const tasks = sprints.length ? await notion.unfinishedTasks(sprints.map((s) => s.id), member.notionUserIds) : null;
+  return tasksCard(member, sprints, tasks, schemas.tasks.statuses, new Date(), notion.timezone, options);
+}
+
+async function linkedMember(notion: Notion, discordId: string): Promise<RosterEntry> {
+  const member = await notion.findMember(discordId);
+  if (!member) throw new UserError("You're not linked to Notion anymore. Ask a server admin.");
+  return member;
+}
+
+/** The status the Done buttons use: one called "Done", else the first finished one. */
+function doneStatus(statuses: StatusOption[]): StatusOption {
+  const done = statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
+  if (!done) throw new UserError("The Tasks database has no finished status, like Done.");
+  return done;
+}
+
+const isAdmin = (interaction: Interaction) =>
+  (BigInt(interaction.member?.permissions ?? "0") & BigInt(ADMIN_PERMISSION)) !== 0n;
+
+function linkAllReply(result: { content: string; more: boolean }) {
   return {
-    content: "",
-    embeds: [tasksEmbed(member, tasks, new Date(), notion.timezone, notice)],
-    components: taskComponents(tasks ?? [], schemas.tasks.statuses, selectedId),
+    content: result.content,
+    components: result.more
+      ? [{ type: 1, components: [{ type: 2, style: 1, custom_id: LINK_ALL_CONTINUE, label: "Continue" }] }]
+      : [],
   };
 }
 
@@ -121,33 +152,63 @@ export async function handleInteraction(interaction: Interaction, env: Env, ctx:
       later(env, ctx, interaction, true, async () => editOriginal(env, interaction, await myTasks(env, userId)));
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
-    if (id === PICK_TASK) {
-      const taskId: string = interaction.data.values[0];
-      later(env, ctx, interaction, false, async () =>
-        editOriginal(env, interaction, await myTasks(env, userId, taskId)),
-      );
+    if (id === LINK_ALL_CONTINUE) {
+      if (!isAdmin(interaction)) return privateReply("Only server admins can do that.");
+      later(env, ctx, interaction, false, async () => editOriginal(env, interaction, linkAllReply(await linkAll(env, notion))));
       return json({ type: ResponseType.DeferredUpdate });
     }
-    if (id.startsWith(PICK_STATUS)) {
-      const taskId = id.slice(PICK_STATUS.length);
+    const card = parseCardId(id);
+    if (card?.action === Action.Bulk) {
+      // A pop-up has to be the immediate answer, so it lists the tasks already on the card
+      const tasks = cardTasks(interaction.message);
+      if (!tasks.length) return privateReply("There are no tasks on this card to mark done.");
+      return json({ type: ResponseType.Modal, data: bulkDoneModal(tasks, card.page) });
+    }
+    if (card) {
+      const { action, page, taskId } = card;
+      const value: string | undefined = interaction.data.values?.[0];
       later(env, ctx, interaction, false, async () => {
-        const member = await notion.findMember(userId);
-        if (!member) throw new UserError("You're not linked to Notion anymore. Ask a server admin.");
-        const status = await notion.setStatus(taskId, interaction.data.values[0], member);
-        const task = (interaction.message?.components ?? [])
-          .flatMap((row: any) => row.components)
-          .find((c: any) => c.custom_id === PICK_TASK)
-          ?.options?.find((o: any) => o.value === taskId);
-        const name = task ? `**${linkText(task.label)}**` : "That task";
-        await editOriginal(env, interaction, await myTasks(env, userId, undefined, `${name} is now ${status.name}.`));
+        let options: CardOptions = { page };
+        if (action === Action.Pick) {
+          options = { page, selectedId: value };
+        } else if ((action === Action.Done || action === Action.Status) && taskId) {
+          const member = await linkedMember(notion, userId);
+          const statuses = (await notion.schemas()).tasks.statuses;
+          const status = await notion.setStatus(taskId, action === Action.Done ? doneStatus(statuses).id : value!, member);
+          const name = cardTasks(interaction.message).find((t) => t.id === taskId)?.name;
+          const which = name ? `**${escapeMarkdown(shorten(name, 80))}**` : "That task";
+          options = { page, notice: status.isDone ? `✅ ${which} is done.` : `${which} is now ${status.name}.` };
+        }
+        await editOriginal(env, interaction, await myTasks(env, userId, options));
       });
       return json({ type: ResponseType.DeferredUpdate });
     }
-    if (id === REFRESH) {
-      later(env, ctx, interaction, false, async () => editOriginal(env, interaction, await myTasks(env, userId)));
-      return json({ type: ResponseType.DeferredUpdate });
-    }
     return privateReply("That button is from an older version. Click **View My Tasks** again.");
+  }
+
+  if (interaction.type === InteractionType.ModalSubmit) {
+    const card = parseCardId(interaction.data.custom_id);
+    if (card?.action !== Action.BulkSubmit) return privateReply("That form is from an older version. Try again.");
+    const taskIds = checkedTasks(interaction.data);
+    later(env, ctx, interaction, false, async () => {
+      const member = await linkedMember(notion, userId);
+      const done = doneStatus((await notion.schemas()).tasks.statuses);
+      let marked = 0;
+      const problems: string[] = [];
+      for (const taskId of taskIds) {
+        try {
+          await notion.setStatus(taskId, done.id, member);
+          marked++;
+        } catch (error) {
+          if (!(error instanceof UserError)) throw error;
+          problems.push(error.message);
+        }
+      }
+      let notice = `✅ Marked ${marked} ${marked === 1 ? "task" : "tasks"} done.`;
+      if (problems.length) notice += ` ${problems.length} couldn't be changed: ${problems[0]}`;
+      await editOriginal(env, interaction, await myTasks(env, userId, { page: card.page, notice }));
+    });
+    return json({ type: ResponseType.DeferredUpdate });
   }
 
   if (interaction.type === InteractionType.Autocomplete) {
@@ -204,6 +265,10 @@ export async function handleInteraction(interaction: Interaction, env: Env, ctx:
         }
         await editOriginal(env, interaction, { content });
       });
+      return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
+    }
+    if (name === "link_all") {
+      later(env, ctx, interaction, true, async () => editOriginal(env, interaction, linkAllReply(await linkAll(env, notion))));
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
     if (name === "preview_brief") {

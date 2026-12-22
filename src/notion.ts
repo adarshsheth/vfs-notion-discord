@@ -66,6 +66,8 @@ export interface RosterSchema {
   title: string;
   notionUser: string;
   discordId: string;
+  discordName?: string;
+  linkNotes?: string;
 }
 
 export interface SprintsSchema {
@@ -144,7 +146,14 @@ export function parseRosterSchema(source: Json, names: PropertyNames["discordIds
     [names.notionUser]: [notionUser, "a Person property"],
     [names.discordId]: [discordId, "a Text property"],
   });
-  return { sourceId: source.id, title: findProperty(props, "title")!, notionUser: notionUser!, discordId: discordId! };
+  return {
+    sourceId: source.id,
+    title: findProperty(props, "title")!,
+    notionUser: notionUser!,
+    discordId: discordId!,
+    discordName: findProperty(props, "rich_text", [names.discordName ?? "Discord Name", "Discord Name"], false),
+    linkNotes: findProperty(props, "rich_text", [names.linkNotes ?? "Link Notes", "Link Notes"], false),
+  };
 }
 
 /** Prefer a status with a "Current" option (Notion's own sprints), else a date range. */
@@ -200,6 +209,8 @@ export interface RosterEntry {
   name: string;
   notionUserIds: string[];
   discordId: string;
+  discordName: string;
+  linkNotes: string;
 }
 
 export function taskUrl(id: string): string {
@@ -370,6 +381,8 @@ export class Notion {
       name: plainText(props[schema.title]) || "Unnamed",
       notionUserIds: (props[schema.notionUser]?.people ?? []).map((p: Json) => p.id),
       discordId: plainText(props[schema.discordId]),
+      discordName: schema.discordName ? plainText(props[schema.discordName]) : "",
+      linkNotes: schema.linkNotes ? plainText(props[schema.linkNotes]) : "",
     };
   }
 
@@ -399,6 +412,16 @@ export class Notion {
     }
     await this.updatePage(pageId, { [roster.discordId]: { rich_text: [{ text: { content: discordId } }] } });
     return target;
+  }
+
+  /** Write a roster row's Discord columns. Columns the database doesn't have are skipped. */
+  async updateRosterRow(pageId: string, values: { discordId: string; discordName: string; linkNotes: string }): Promise<void> {
+    const { roster } = await this.schemas();
+    const textValue = (content: string) => ({ rich_text: content ? [{ text: { content: content.slice(0, 2000) } }] : [] });
+    const properties: Json = { [roster.discordId]: textValue(values.discordId) };
+    if (roster.discordName) properties[roster.discordName] = textValue(values.discordName);
+    if (roster.linkNotes) properties[roster.linkNotes] = textValue(values.linkNotes);
+    await this.updatePage(pageId, properties);
   }
 
   // Tasks

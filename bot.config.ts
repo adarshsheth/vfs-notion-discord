@@ -35,6 +35,9 @@ const config: BotConfig = {
 		discordIds: {
 			notionUser: "Notion User",
 			discordId: "Discord ID",
+			// Optional Text columns that /link_all fills in, to help sort out mismatches
+			discordName: "Discord Name",
+			linkNotes: "Link Notes",
 		},
 	},
 

@@ -337,7 +337,7 @@ async function setupCloudflare(s: Settings): Promise<void> {
     throw new SetupError("Saving the secrets failed. The reason is printed above.");
   }
 
-  console.log("  Registering /deploy_dashboard and /link_member…");
+  console.log("  Registering the slash commands…");
   await discord(
     "PUT",
     `/applications/${s.DISCORD_APPLICATION_ID}/guilds/${s.DISCORD_GUILD_ID}/commands`,
@@ -397,7 +397,20 @@ async function check(s: Settings): Promise<void> {
   const sprints = (await notion.currentSprintIds()).length;
   console.log(sprints ? `  ✅ Current sprints: ${sprints}` : "  ⚠️  No sprint is marked Current, so everyone's list is empty.");
   const unlinked = (await notion.roster()).filter((e) => !e.discordId).map((e) => e.name);
-  if (unlinked.length) console.log(`  ℹ️  Not linked to Discord yet, use /link_member: ${unlinked.join(", ")}`);
+  if (unlinked.length) {
+    const names = unlinked.length > 10 ? `${unlinked.slice(0, 10).join(", ")} and ${unlinked.length - 10} more` : unlinked.join(", ");
+    console.log(`  ℹ️  ${unlinked.length} not linked to Discord yet. Use /link_all or /link_member: ${names}`);
+  }
+  if (!schemas.roster.discordName || !schemas.roster.linkNotes) {
+    console.log('  ℹ️  The Discord ID database has no "Discord Name" and "Link Notes" Text columns, so /link_all can\'t explain mismatches.');
+  }
+  try {
+    await discord("GET", `/guilds/${env.DISCORD_GUILD_ID}/members?limit=1`, undefined, env.DISCORD_TOKEN);
+    console.log("  ✅ The bot can read the member list, so /link_all works");
+  } catch (error) {
+    if (!(error instanceof DiscordError)) throw error;
+    console.log("  ℹ️  /link_all needs Server Members Intent: Developer Portal > your app > Bot > turn it on > Save.");
+  }
   await checkBriefs(env, schemas.tasks.programOptions);
 }
 
@@ -453,7 +466,7 @@ async function main(): Promise<void> {
   }
   await setupCloudflare(settings);
   console.log(
-    "\nDone. In Discord, run /link_member for each person, then /deploy_dashboard." +
+    "\nDone. In Discord, run /link_all (or /link_member for each person), then /deploy_dashboard." +
       "\nTry a weekly brief with /preview_brief.",
   );
 }

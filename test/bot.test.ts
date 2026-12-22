@@ -3,23 +3,26 @@ import settings from "../bot.config.ts";
 import { addDays, briefMessage, dueBriefs, loadBriefData } from "../src/brief.ts";
 import { parseNotionId, todayIn, type Env } from "../src/config.ts";
 import { configProblems, type Brief } from "../src/settings.ts";
-import { tasksEmbed } from "../src/dashboard.ts";
+import { cardTasks, checkedTasks, PAGE_SIZE, tasksCard } from "../src/dashboard.ts";
+import { nameKey, planLinks, toGuildMember } from "../src/linkall.ts";
 import { COMMANDS, commandsSignature } from "../src/commands.ts";
 import worker, { onSchedule } from "../src/index.ts";
 import { Notion, isLate, type Task } from "../src/notion.ts";
 import { sync } from "../src/sync.ts";
 import { findWorkerUrl, ownershipMessage, parseWhoami, subdomainSignupLink } from "../scripts/setup.ts";
-import { FakeNotion, ROSTER_DB, TASKS_DB, taskPage } from "./fakes.ts";
+import { FakeNotion, ROSTER_DB, TASKS_DB, rosterPage, taskPage } from "./fakes.ts";
 
 const TZ = settings.timezone;
 let fake: FakeNotion;
 let discordCalls: { method: string; path: string; body: any }[];
+let guildMembers: any[];
 let env: Env;
 let keys: CryptoKeyPair;
 
 beforeEach(async () => {
   fake = new FakeNotion();
   discordCalls = [];
+  guildMembers = [];
   keys = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   env = {
@@ -35,6 +38,7 @@ beforeEach(async () => {
     const url = String(input);
     if (url.startsWith("https://api.notion.com/")) return fake.handle(url, init);
     if (url.endsWith("/commands") && (init?.method ?? "GET") === "GET") return Response.json([]);
+    if (url.includes("/guilds/guild/members?")) return Response.json(guildMembers);
     discordCalls.push({
       method: init?.method ?? "GET",
       path: url.replace("https://discord.com/api/v10", ""),
@@ -82,43 +86,87 @@ describe("Discord requests", () => {
     expect((json as any).data.content).toMatch(/only works in its own server/);
   });
 
-  it("shows a member their tasks, then updates one", async () => {
+  /** Everything inside a card, flattened, so tests can find parts by type. */
+  const parts = (message: any): any[] =>
+    (message.components ?? []).flatMap((c: any) => [c, ...parts(c), ...(c.accessory ? [c.accessory] : [])]);
+  const texts = (message: any) => parts(message).filter((c) => c.type === 10).map((c) => c.content).join("\n");
+
+  it("shows a member their task card, then updates tasks", async () => {
     const first = await send({ type: 3, data: { custom_id: "taskbot:view" } });
     expect(first.json).toEqual({ type: 5, data: { flags: 64 } });
     const list = lastEdit();
-    expect(list.embeds[0].description).toMatch(/Late \(one\)/);
-    expect(list.embeds[0].description).toMatch(/🚨 Late/);
-    expect(list.embeds[0].description).toMatch(/Uplift · To Do/);
-    expect(list.embeds[0].description).not.toMatch(/Someone else/);
-    const options = list.components[0].components[0].options.map((o: any) => o.value);
-    expect(options).toEqual(["t-late", "t-soon", "t-none"]);
+    expect(list.flags).toBe(1 << 15);
+    expect(list.content).toBeUndefined();
+    expect(list.components[0].type).toBe(17);
+    expect(texts(list)).toMatch(/Sprint 4.*3 open.*1 late/);
+    expect(texts(list)).toMatch(/Late \(one\)/);
+    expect(texts(list)).toMatch(/🚨 Late/);
+    expect(texts(list)).toMatch(/Uplift · To Do/);
+    expect(texts(list)).not.toMatch(/Someone else/);
+    const doneButtons = parts(list).filter((c) => c.type === 2 && c.label === "Done").map((c) => c.custom_id);
+    expect(doneButtons).toEqual(["taskbot:v2:done:0:t-late", "taskbot:v2:done:0:t-soon", "taskbot:v2:done:0:t-none"]);
+    expect(cardTasks(list).map((t) => t.name)).toEqual(["Late (one)", "Later", "No deadline"]);
 
-    await send({ type: 3, data: { custom_id: "taskbot:task", values: ["t-late"] } });
-    const statusMenu = lastEdit().components[1].components[0];
-    expect(statusMenu.custom_id).toBe("taskbot:status:t-late");
-    expect(statusMenu.options.find((o: any) => o.value === "s1").description).toBe("Current status");
-
-    await send({
-      type: 3,
-      data: { custom_id: "taskbot:status:t-late", values: ["s3"] },
-      message: { components: [{ components: [{ custom_id: "taskbot:task", options: [{ value: "t-late", label: "Late [one]" }] }] }] },
-    });
+    // One click on Done
+    await send({ type: 3, data: { custom_id: "taskbot:v2:done:0:t-late" }, message: list });
     const [path, props] = fake.updates()[0];
     expect(path).toBe("pages/t-late");
     expect(props.Status).toEqual({ status: { id: "s3" } });
     expect(props["Completed On"].date.start).toBe(todayIn(TZ));
-    expect(lastEdit().embeds[0].fields[0].value).toMatch(/is now Done/);
+    expect(texts(lastEdit())).toMatch(/Late \(one\)\*\* is done/);
+
+    // Any other status, through the menus
+    await send({ type: 3, data: { custom_id: "taskbot:v2:pick:0", values: ["t-soon"] }, message: list });
+    const statusMenu = parts(lastEdit()).find((c) => c.custom_id === "taskbot:v2:status:0:t-soon");
+    expect(statusMenu.options.find((o: any) => o.value === "s1").description).toBe("Current status");
+    await send({ type: 3, data: { custom_id: "taskbot:v2:status:0:t-soon", values: ["s2"] }, message: list });
+    expect(fake.updates()[1]).toEqual(["pages/t-soon", { Status: { status: { id: "s2" } }, "Completed On": { date: null } }]);
+    expect(texts(lastEdit())).toMatch(/is now In Progress/);
+  });
+
+  it("marks several tasks done from the checkbox pop-up", async () => {
+    await send({ type: 3, data: { custom_id: "taskbot:view" } });
+    const list = lastEdit();
+    const opened = await send({ type: 3, data: { custom_id: "taskbot:v2:bulk:0" }, message: list });
+    expect(opened.json.type).toBe(9);
+    const group = opened.json.data.components[0].component;
+    expect(group.type).toBe(22);
+    expect(group.options.map((o: any) => o.label)).toEqual(["Late (one)", "Later", "No deadline"]);
+
+    const submitted = { custom_id: opened.json.data.custom_id, components: [{ type: 18, component: { type: 22, custom_id: group.custom_id, values: ["t-late", "t-none", "t-other"] } }] };
+    expect(checkedTasks(submitted)).toEqual(["t-late", "t-none", "t-other"]);
+    const reply = await send({ type: 5, data: submitted });
+    expect(reply.json).toEqual({ type: 6 });
+    expect(fake.updates().map(([p]) => p)).toEqual(["pages/t-late", "pages/t-none"]);
+    expect(texts(lastEdit())).toMatch(/Marked 2 tasks done. 1 couldn't be changed/);
+  });
+
+  it("pages long lists and stays inside Discord's limits", () => {
+    const tasks: Task[] = Array.from({ length: 20 }, (_, i) => ({
+      id: `t${i}`, name: "*_[x]".repeat(40), status: "To Do", program: "Uplift",
+      deadline: { value: "2020-01-01", hasTime: false }, assigneeIds: [], assigneeNames: [],
+    }));
+    const statuses = [{ id: "s1", name: "To Do", isDone: false }];
+    const member = { pageId: "r", name: "Sam", notionUserIds: [], discordId: "42", discordName: "", linkNotes: "" };
+    const message = tasksCard(member, [{ id: "s", name: "Sprint 4" }], tasks, statuses, new Date(), TZ, { page: 2, selectedId: "t17", notice: "x".repeat(2000) });
+    expect(parts(message).length).toBeLessThanOrEqual(40);
+    expect(texts(message).length).toBeLessThanOrEqual(4000);
+    expect(texts(message)).toMatch(/page 3 of 3/);
+    expect(cardTasks(message).map((t) => t.id)).toEqual(tasks.slice(2 * PAGE_SIZE).map((t) => t.id));
+    expect(parts(message).find((c) => c.custom_id === "taskbot:v2:page:3").disabled).toBe(true);
   });
 
   it("won't change someone else's task", async () => {
-    await send({ type: 3, data: { custom_id: "taskbot:status:t-other", values: ["s3"] } });
+    await send({ type: 3, data: { custom_id: "taskbot:v2:done:0:t-other" } });
     expect(fake.updates()).toEqual([]);
     expect(discordCalls.at(-1)!.body.content).toMatch(/isn't assigned to you/);
+    await send({ type: 3, data: { custom_id: "taskbot:status", values: ["s3"] } });
+    expect(discordCalls.length).toBe(1); // old buttons get a direct reply instead
   });
 
   it("tells unlinked members what to do", async () => {
     await send({ type: 3, member: { user: { id: "7" } }, data: { custom_id: "taskbot:view" } });
-    expect(lastEdit().content).toMatch(/\/link_member/);
+    expect(lastEdit().components[0].components[0].content).toMatch(/\/link_member/);
   });
 
   it("explains setup problems instead of failing silently", async () => {
@@ -164,7 +212,7 @@ describe("Notion", () => {
     const member = (await n.findMember("42"))!;
     const tasks = await n.openTasks(member);
     expect(tasks).toBeNull();
-    expect(tasksEmbed(member, tasks, new Date(), TZ).description).toMatch(/no current sprint/);
+    expect(tasksCard(member, [], tasks, [], new Date(), TZ).components[0].components[0].content).toMatch(/no current sprint/);
   });
 
   it("finds a current sprint by dates when there's no sprint status", async () => {
@@ -194,17 +242,6 @@ describe("Notion", () => {
     delete fake.sources.tasks.Assignee;
     delete fake.sources.tasks.Sprint;
     await expect(notion().schemas()).rejects.toThrow(/Assignee.*Sprint/);
-  });
-
-  it("keeps a long task list inside Discord's limits", async () => {
-    fake.rows.tasks = Array.from({ length: 60 }, (_, i) => taskPage(`t${i}`, "*_".repeat(150), { deadline: "2020-01-01" }));
-    const n = notion();
-    const member = (await n.findMember("42"))!;
-    const embed = tasksEmbed(member, await n.openTasks(member), new Date(), TZ, "x".repeat(2000));
-    const size = embed.title.length + embed.description.length + embed.footer.text.length + 6 + 1000;
-    expect(embed.description.length).toBeLessThanOrEqual(4096);
-    expect(size).toBeLessThanOrEqual(6000);
-    expect(embed.footer.text).toMatch(/more in Notion/);
   });
 });
 
@@ -370,5 +407,78 @@ describe("weekly briefs", () => {
     }));
     expect(commandsSignature(registered)).toBe(commandsSignature(COMMANDS));
     expect(commandsSignature(COMMANDS.slice(1))).not.toBe(commandsSignature(COMMANDS));
+  });
+});
+
+describe("linking everyone by name", () => {
+  const member = (id: string, username: string, nick?: string, globalName?: string) =>
+    toGuildMember({ nick, user: { id, username, global_name: globalName } })!;
+  const row = (pageId: string, name: string, discordId = "") => ({
+    pageId, name, notionUserIds: ["u"], discordId, discordName: "", linkNotes: "",
+  });
+
+  it("matches names loosely", () => {
+    expect(nameKey("Adarsh Sheth | Uplift")).toBe("adarsh sheth");
+    expect(nameKey("José  Núñez (A3M)")).toBe("jose nunez");
+    expect(toGuildMember({ user: { id: "1", username: "bot", bot: true } })).toBeUndefined();
+  });
+
+  it("links unique matches and explains the rest", () => {
+    const members = [
+      member("1", "sam99", "Sam Lee | Uplift"),
+      member("2", "alex.k", undefined, "Alex Kim"),
+      member("3", "alexkim2", "alex kim"),
+      member("4", "pat", "Pat Jones"),
+      member("5", "jordan", "Jordan"),
+      member("6", "stranger", "Somebody Else"),
+    ];
+    const plan = planLinks(
+      [row("a", "Sam Lee"), row("b", "Alex Kim"), row("c", "Pat Jones", "4"), row("d", "Nobody Here"), row("e", "Jordan"), row("f", "Jordan"), row("g", "Gone", "99")],
+      members,
+    );
+    const byRow = Object.fromEntries(plan.changes.map((c) => [c.entry.pageId, c]));
+    expect(plan.changes[0].entry.pageId).toBe("a"); // new links come first
+    expect(byRow.a).toMatchObject({ discordId: "1", discordName: "Sam Lee | Uplift", linkNotes: expect.stringMatching(/^Linked automatically/) });
+    expect(byRow.b).toMatchObject({ discordId: "", discordName: "Alex Kim, alex kim", linkNotes: expect.stringMatching(/2 Discord members match.*@alex.k, 2.*@alexkim2, 3/) });
+    expect(byRow.c).toMatchObject({ discordId: "4", discordName: "Pat Jones", linkNotes: "Linked." });
+    expect(byRow.d.linkNotes).toMatch(/No Discord member has this name/);
+    expect(byRow.e.linkNotes).toMatch(/matches 2 rows: Jordan, Jordan/);
+    expect(byRow.g.linkNotes).toMatch(/isn't in the server anymore/);
+    expect(plan.unlinked).toBe(4);
+    expect(plan.unmatched.map((m) => m.id)).toEqual(["6"]);
+
+    // Running it again changes nothing
+    const after = [row("a", "Sam Lee"), row("c", "Pat Jones", "4")].map((r) => ({ ...r, ...byRow[r.pageId], entry: undefined }));
+    expect(planLinks(after as any, members).changes).toEqual([]);
+  });
+
+  it("runs from /link_all and writes the Discord columns", async () => {
+    fake.sources.roster["Discord Name"] = { type: "rich_text" };
+    fake.sources.roster["Link Notes"] = { type: "rich_text" };
+    fake.rows.roster = [rosterPage("r1", "Sam", "42"), rosterPage("r2", "Alex Kim", "", "u2")];
+    guildMembers = [
+      { nick: "Sam", user: { id: "42", username: "sam" } },
+      { nick: null, user: { id: "77", username: "alexk", global_name: "Alex Kim" } },
+      { user: { id: "88", username: "helper", bot: true } },
+    ];
+    await send({ type: 2, data: { name: "link_all" } });
+    expect(Object.fromEntries(fake.updates())["pages/r2"]).toEqual({
+      "Discord ID": { rich_text: [{ text: { content: "77" } }] },
+      "Discord Name": { rich_text: [{ text: { content: "Alex Kim" } }] },
+      "Link Notes": { rich_text: [{ text: { content: "Linked automatically: the Discord name matches." } }] },
+    });
+    expect(lastEdit().content).toMatch(/Linked 1 person by name/);
+  });
+
+  it("explains the Server Members Intent when Discord refuses the member list", async () => {
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("https://api.notion.com/")) return fake.handle(url, init);
+      if (url.includes("/members?")) return new Response("Missing Access", { status: 403 });
+      discordCalls.push({ method: init?.method ?? "GET", path: url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      return Response.json({});
+    });
+    await send({ type: 2, data: { name: "link_all" } });
+    expect(discordCalls.at(-1)!.body.content).toMatch(/Server Members Intent/);
   });
 });
