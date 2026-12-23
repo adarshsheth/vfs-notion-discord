@@ -21,7 +21,7 @@ export const Action = {
 } as const;
 export const CHECKBOXES = "taskbot:v2:checked";
 
-/** 8 tasks keep the card under Discord's 40-component limit with every control showing. */
+/** 7 tasks keep the card under Discord's 40-component limit with every control showing. */
 export const PAGE_SIZE = 7;
 const MAX_OPTIONS = 25; // Discord's limit for a dropdown
 const MAX_CHECKBOXES = 10; // Discord's limit for a checkbox group

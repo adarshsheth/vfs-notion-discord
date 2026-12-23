@@ -9,6 +9,7 @@ const person = (name: string, description: string) => ({ type: 3, name, descript
 
 // Discord only allows lowercase names, so no camelCase
 export const COMMANDS = [
+  { name: "howto", description: "How to use the task bot, with every command explained" },
   { name: "deepview", description: "Open your task board" },
   {
     // Everyone sees these two, but only leads can use them: see src/assign.ts

@@ -21,6 +21,7 @@ import {
 import { deepLink, LINK_MINUTES } from "./deep.ts";
 import type { CardOptions } from "./dashboard.ts";
 import { ADMIN_PERMISSION, discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
+import { howtoCard } from "./howto.ts";
 import { linkAll } from "./linkall.ts";
 import { Notion, NotionError } from "./notion.ts";
 import { BULK_ADD_FORM, bulkAdd, bulkAddForm, formValues, isUndo, quickAdd, quickAddChoices, undoAdd } from "./quickadd.ts";
@@ -286,6 +287,10 @@ export async function handleInteraction(
 
   if (interaction.type === InteractionType.Command) {
     const name: string = interaction.data.name;
+    if (name === "howto") {
+      const card = howtoCard(origin, isAdmin(interaction));
+      return json({ type: ResponseType.Message, data: { ...card, flags: card.flags | EPHEMERAL, allowed_mentions: NO_MENTIONS } });
+    }
     if (name === "deepview") return openDeepView(env, origin, userId);
     if (name === "bulkadd") return json({ type: ResponseType.Modal, data: bulkAddForm() });
     if (name === "quickadd") {

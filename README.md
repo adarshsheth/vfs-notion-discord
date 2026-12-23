@@ -3,10 +3,13 @@
 - **My tasks**, private to each person, two ways from the dashboard in Discord:
   - **Legacy View:** a card in Discord with your open tasks for the current sprint. Each task has a **Done** button, **Mark several done** opens a pop-up with a checkbox per task, and a menu changes a task to any other status.
   - **Deep View:** the full board as a web page, with a table, search, filters, sorting and checkboxes. It opens from a private link with no sign-in, or inside Discord as an Activity once Discord has verified the app. See [Deep View](#deep-view).
+- **Assigning tasks**, for leads: an **Assign** tab in Deep View, and the commands `/quickadd` and `/bulkadd`. See [Assigning tasks](#assigning-tasks).
 - **Weekly briefs:** each sub-team gets a summary of its tasks, posted to its own channel on its own schedule.
 - **Housekeeping:** every 15 minutes the bot fills in Notion's **Completed On** and **Team Member** columns, so the Deadline Health and On-Time Rate formulas work.
 
 Notion stays the source of truth. The bot runs free on Cloudflare Workers, so nobody has to keep a computer on. Nothing is stored outside Notion and your Cloudflare secrets.
+
+**Just want to use the bot?** Run `/howto` in Discord, or read [docs/howto.md](docs/howto.md).
 
 **Taking over from someone, or leaving the team?** Read [HANDOVER.md](HANDOVER.md).
 
@@ -18,6 +21,7 @@ Notion stays the source of truth. The bot runs free on Cloudflare Workers, so no
 | Timezone, Notion column names, weekly briefs (sub-team, channel, day, time, contents) | [`bot.config.ts`](bot.config.ts), in this repo | Edit it, then push to GitHub. See [Updating the bot](#updating-the-bot) |
 | Which channel has the dashboard buttons | Wherever you ran `/deploydashboard` | Run `/deploydashboard` in the new channel and delete the old message |
 | Whether Deep View opens as a link or a Discord Activity | `deepView` in [`bot.config.ts`](bot.config.ts) | See [Deep View](#deep-view) |
+| Who can assign tasks | `leads` in [`bot.config.ts`](bot.config.ts), or **Lead** in the Discord ID database | See [Assigning tasks](#assigning-tasks) |
 | Who is who | The Discord ID database in Notion | Add a row, then `/linkall` or `/linkmember` |
 | Programs, sprints, views, formulas | Notion | Edit them in Notion. If you add a program, add a brief for it in `bot.config.ts` too |
 | Who can use the admin commands | Discord: **Server Settings > Integrations >** the bot | Commands need **Manage Server** by default. You can allow other roles or channels there |
@@ -47,11 +51,13 @@ Each column needs the right type. If yours has a different name, put that name i
 | | Deadline | Date | Optional, shows due dates and late tasks |
 | | Completed On | Date | Optional, the bot fills it in |
 | | Team Member | Relation to the Discord ID database | Optional, the bot fills it in, for On-Time Rate |
+| | Assigned By | Text | Optional, the bot writes which lead created a task |
 | **Discord ID** | Name | Title | Yes, the person's name |
 | | Notion User | Person | Yes |
 | | Discord ID | **Text** (not Number, which corrupts long IDs) | Yes, `/linkall` or `/linkmember` fills it in |
 | | Discord Name | Text | Optional, `/linkall` writes each person's Discord name here |
 | | Link Notes | Text | Optional, `/linkall` explains here how each row was matched, or why it wasn't |
+| | Lead | Checkbox | Optional, tick it to let someone assign tasks |
 | **Sprints** | A status with a `Current` option, or a `Dates` date range | Status or Date | Yes |
 
 Every status in Notion's **Complete** group counts as finished.
@@ -163,7 +169,26 @@ Changing `bot.config.ts` or the code means uploading the new version to Cloudfla
 
 **By hand.** `git pull`, then `npm run deploy`. This runs the tests first. It needs `npm install`, and `wrangler login` as the team Cloudflare account.
 
-Either way, if an update adds or changes a slash command, the bot registers it in your server within 15 minutes. You don't need to run setup again.
+## Assigning tasks
+
+Leads can create tasks for anyone in the Discord ID database who has a **Notion User**. Someone is a lead if either is true:
+
+- They have one of the Discord roles in `leads.roles` in [`bot.config.ts`](bot.config.ts), by name or ID.
+- **Lead** is ticked on their row of the Discord ID database.
+
+The bot checks this on every request, so removing the role or the tick takes effect straight away. [The guide](docs/howto.md#for-leads-assigning-tasks) explains the Assign tab, `/quickadd` and `/bulkadd`. Behind the scenes:
+
+- **Assigned By** records the lead. **Undo** works for 10 minutes and moves the tasks to Notion's trash.
+- People in the lead's own programs are listed first. A program comes from a person's Discord roles: the role with the program's name, or the roles in `leads.programRoles`. Someone who isn't linked to Discord is listed under the other programs, so `/linkall` improves this.
+- The Notion connection needs **Insert content** turned on.
+
+## Commands
+
+[The guide](docs/howto.md#all-commands) lists every command. `/howto`, `/deepview`, `/quickadd` and `/bulkadd` are visible to everyone, though the last two only work for leads. The rest need **Manage Server**. Discord only allows lowercase command names.
+
+The guide is published at `/howto/` on the Worker, because this repo is private and members can't read it on GitHub. That page is public, so keep names and private details out of it.
+
+If an update adds or changes a slash command, the bot registers it in your server within 15 minutes. You don't need to run setup again.
 
 ## Everyday jobs
 
@@ -188,7 +213,7 @@ Either way, if an update adds or changes a slash command, the bot registers it i
   - fills in **Team Member** from **Assignee**.
 
   It makes at most 35 changes per run because of Cloudflare's free-plan limit, so a big backlog catches up over a few runs. It doesn't update **Team Member** when a task is reassigned. Change that by hand.
-- The task card shows 8 tasks per page, because Discord allows 40 buttons, menus and text blocks per message. Use ◀ ▶ for more. **Mark several done** lists the tasks on the current page, up to Discord's limit of 10 checkboxes.
+- The task card shows 7 tasks per page, because Discord allows 40 buttons, menus and text blocks per message. Use ◀ ▶ for more. **Mark several done** lists the tasks on the current page, up to Discord's limit of 10 checkboxes.
 - Deep View is a static page in `web/`, built into `public/` before every deploy and served by Cloudflare for free. It asks the Worker's API under `/deep/api/` for your tasks, and changes at most 15 tasks per request, sending more in turns.
 - Briefs and task lists only include tasks in the sprint marked **Current**. A brief's "finished" list includes any task with a recent **Completed On** date.
 - The free plan allows 100,000 requests a day, shared with any other Workers on the account. This bot uses a few per click, and about 100 a day on its own.
@@ -212,6 +237,11 @@ To try Deep View locally, run `npm run dev` and open `http://localhost:8787/deep
 | `src/dashboard.ts` | Builds the dashboard and the Legacy View card |
 | `src/deep.ts` | Deep View's private links, Activity sign-in and API |
 | `web/` | The Deep View page, and the terms and privacy pages |
+| `src/assign.ts` | Who is a lead, and creating tasks |
+| `src/quickadd.ts` | `/quickadd` and `/bulkadd` |
+| `src/parse.ts` | Reads pasted task lists, for the page and `/bulkadd` |
+| `docs/howto.md` | The members' guide, published at `/howto/`. Update it when a command or screen changes |
+| `src/howto.ts` | `/howto` |
 | `src/linkall.ts` | `/linkall` |
 | `src/brief.ts` | Weekly briefs |
 | `src/sync.ts` | The 15-minute housekeeping |

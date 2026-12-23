@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import settings from "../bot.config.ts";
 import { addDays, briefMessage, dueBriefs, loadBriefData } from "../src/brief.ts";
 import { parseNotionId, todayIn, type Env } from "../src/config.ts";
@@ -319,7 +320,7 @@ describe("setup helpers", () => {
 
   it("only shows members the commands meant for them", () => {
     const open = COMMANDS.filter((c: any) => !c.default_member_permissions).map((c) => c.name);
-    expect(open).toEqual(["deepview", "quickadd", "bulkadd"]);
+    expect(open).toEqual(["howto", "deepview", "quickadd", "bulkadd"]);
   });
 });
 
@@ -744,6 +745,25 @@ describe("Adding tasks from a command", () => {
       expect(row.description.length).toBeLessThanOrEqual(100);
       expect((row.component.placeholder ?? "").length).toBeLessThanOrEqual(100);
     }
+  });
+
+  it("explains itself from /howto, privately, with a link to the full guide", async () => {
+    const run = async (permissions: string) =>
+      (await send({ type: 2, member: { user: { id: "42" }, permissions }, data: { name: "howto" } })).json as any;
+    const { type, data } = await run("0");
+    expect(type).toBe(4);
+    expect(data.flags).toBe((1 << 15) | 64);
+    const parts = data.components[0].components;
+    const words = parts.map((p: any) => p.content ?? "").join("");
+    expect(words.length).toBeLessThanOrEqual(4000);
+    expect(parts.at(-1).components[0].url).toBe("https://bot.example/howto/");
+    expect(words).not.toMatch(/linkall/);
+    expect(JSON.stringify(await run("32"))).toMatch(/linkall/);
+  });
+
+  it("covers every command in the guide", () => {
+    const guide = readFileSync("docs/howto.md", "utf8");
+    for (const { name } of COMMANDS) expect(guide).toContain(`| \`/${name}\` |`);
   });
 
   it("opens Deep View from /deepview", async () => {

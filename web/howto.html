@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>How to use the VFS task bot</title>
+    <!-- The text comes from docs/howto.md. scripts/build-web.ts puts it in this page. -->
+    <style>
+      @font-face { font-family: "Plex"; font-weight: 400; font-display: swap; src: url("/deep/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex"; font-weight: 500; font-display: swap; src: url("/deep/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex"; font-weight: 600; font-display: swap; src: url("/deep/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+      :root {
+        color-scheme: light dark;
+        --canvas: #f3f3f1; --surface: #ffffff; --line: #e0e0dc; --ink: #1d1e21; --body: #3d3e44; --quiet: #6d6e75; --accent: #4f58d6; --code: #e8e8e4;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root { --canvas: #1f2023; --surface: #26272b; --line: #38393f; --ink: #ededf0; --body: #c9cad0; --quiet: #9a9ba3; --accent: #a0a7fb; --code: #33343a; }
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      body { margin: 0; background: var(--canvas); color: var(--body); font: 16.5px/1.6 "Plex", system-ui, sans-serif; }
+      .page { display: grid; grid-template-columns: 210px minmax(0, 760px); gap: 64px; justify-content: center; padding: 56px 24px 96px; }
+      nav { position: sticky; top: 56px; align-self: start; display: flex; flex-direction: column; gap: 9px; font-size: 15px; line-height: 1.35; }
+      nav a { color: var(--quiet); text-decoration: none; }
+      nav a:hover { color: var(--ink); }
+      h1, h2, h3, strong { color: var(--ink); font-weight: 600; }
+      h1 { font-size: 34px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 16px; }
+      h2 { font-size: 24px; line-height: 1.3; margin: 52px 0 12px; scroll-margin-top: 24px; }
+      h3 { font-size: 18.5px; margin: 32px 0 8px; }
+      p, ul, ol { margin: 0 0 14px; }
+      ul, ol { padding-left: 22px; }
+      li { margin-bottom: 5px; }
+      a { color: var(--accent); }
+      img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); margin: 20px 0 24px; }
+      code { font: 0.9em ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--code); color: var(--ink); border-radius: 5px; padding: 1.5px 5px; white-space: nowrap; }
+      pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; overflow-x: auto; margin: 0 0 16px; }
+      pre code { background: none; padding: 0; white-space: pre; }
+      .table { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin: 16px 0 22px; }
+      table { border-collapse: collapse; width: 100%; font-size: 15.5px; line-height: 1.45; }
+      th, td { text-align: left; vertical-align: top; padding: 10px 16px; border-top: 1px solid var(--line); }
+      th { color: var(--quiet); font-weight: 500; font-size: 14px; border-top: none; }
+      td:first-child { color: var(--ink); }
+      @media (max-width: 900px) {
+        .page { display: block; max-width: 760px; margin: 0 auto; padding: 28px 18px 64px; }
+        nav { position: static; margin-bottom: 36px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+        h1 { font-size: 28px; }
+        h2 { font-size: 22px; margin-top: 42px; }
+        th, td { padding: 9px 12px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <nav aria-label="On this page"><!--NAV--></nav>
+      <main><!--GUIDE--></main>
+    </div>
+  </body>
+</html>

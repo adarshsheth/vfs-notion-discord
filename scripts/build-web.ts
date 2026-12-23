@@ -1,10 +1,11 @@
 /**
- * Builds the Deep View page into public/, which Cloudflare serves as static files.
+ * Builds the Deep View page and the how-to guide into public/, which Cloudflare serves as static files.
  * wrangler runs this before every deploy and `npm run dev` (see wrangler.jsonc).
  */
 
 import { build } from "esbuild";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { marked } from "marked";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 await rm("public", { recursive: true, force: true });
 await mkdir("public/deep", { recursive: true });
@@ -26,4 +27,20 @@ for (const weight of [400, 500, 600]) {
 }
 // Discord asks for these links before it verifies the app
 await cp("web/legal", "public", { recursive: true });
-console.log("Built Deep View into public/");
+// The guide /howto links to. The repo is private, so members can't read docs/howto.md on GitHub.
+const sections: string[] = [];
+const guide = (await marked.parse(await readFile("docs/howto.md", "utf8")))
+  .replace(/<h2>(.*?)<\/h2>/g, (_, title: string) => {
+    const id = title.toLowerCase().replace(/&[^;]+;/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    sections.push(`<a href="#${id}">${title}</a>`);
+    return `<h2 id="${id}">${title}</h2>`;
+  })
+  .replaceAll("<table>", '<div class="table"><table>')
+  .replaceAll("</table>", "</table></div>")
+  .replaceAll('src="howto/', 'src="/howto/'); // next to the guide in docs/, and in public/
+const page = (await readFile("web/howto.html", "utf8"))
+  .replace("<!--NAV-->", () => sections.join("\n"))
+  .replace("<!--GUIDE-->", () => guide);
+await cp("docs/howto", "public/howto", { recursive: true });
+await writeFile("public/howto/index.html", page);
+console.log("Built Deep View and the guide into public/");
