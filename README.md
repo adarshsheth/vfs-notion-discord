@@ -176,7 +176,7 @@ Leads can create tasks for anyone in the Discord ID database who has a **Notion 
 - They have one of the Discord roles in `leads.roles` in [`bot.config.ts`](bot.config.ts), by name or ID.
 - **Lead** is ticked on their row of the Discord ID database.
 
-The bot checks this on every request, so removing the role or the tick takes effect straight away. [The guide](docs/howto.md#for-leads-assign-tasks) explains the Assign tab, `/quickadd` and `/bulkadd`. Behind the scenes:
+The bot checks this on every request, so removing the role or the tick takes effect straight away. [The guide](docs/howto.md#7-for-leads-assign-tasks) explains the Assign tab, `/quickadd` and `/bulkadd`. Behind the scenes:
 
 - **Assigned By** records the lead. **Undo** works for 10 minutes and moves the tasks to Notion's trash.
 - People in the lead's own programs are listed first. A program comes from a person's Discord roles: the role with the program's name, or the roles in `leads.programRoles`. Someone who isn't linked to Discord is listed under the other programs, so `/linkall` improves this.

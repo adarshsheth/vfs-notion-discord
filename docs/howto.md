@@ -77,6 +77,15 @@ The board shows the current sprint, soonest deadlines first. The bar at the top 
 
 Click a label under the bar to see only those tasks.
 
+If your list is long:
+
+| To do this | Do this |
+|---|---|
+| Find a task | Type in **Search tasks** |
+| See one program | Click its name next to the search box |
+| Sort the list | Click a column heading. On a phone, use the sort menu |
+| Get the latest from Notion | Press **Refresh** |
+
 ### 3. Start a task
 
 Set its status to **In Progress** with the menu on its row. Click its name to read the details in Notion.
@@ -94,16 +103,18 @@ Tick what you've finished, then press **Mark done**. For a different status, use
 
 Press **All sprints** to see unfinished tasks from other sprints, or from no sprint. Do this when a sprint ends, so nothing gets left behind.
 
-### Finding things on a long list
+### 6. Troubleshooting
 
-| To do this | Do this |
+| What you see | What to do |
 |---|---|
-| Find a task | Type in **Search tasks** |
-| See one program | Click its name next to the search box |
-| Sort the list | Click a column heading. On a phone, use the sort menu |
-| Get the latest from Notion | Press **Refresh** |
+| "You're not linked to Notion yet" | Ask a VFS officer to link you |
+| A task is missing | Try **All sprints**. Then check in Notion that you're the **Assignee** and it isn't finished |
+| The board is empty | You may have nothing open this sprint. Try **All sprints** |
+| "Only leads can assign tasks" | Ask an officer for a lead role |
+| A command doesn't show up | Restart Discord, and check you're in the VFS Business Team server. The bot only works there for now |
+| "Something went wrong" | Wait a minute and try again. If it keeps happening, tell an officer what you clicked |
 
-### For leads: assign tasks
+### 7. FOR LEADS: assign tasks
 
 Leads also have an **Assign** tab in Deep View. You can assign to anyone listed in Notion who has a Notion account, in any program.
 
@@ -118,7 +129,7 @@ Leads also have an **Assign** tab in Deep View. You can assign to anyone listed 
 > [!NOTE]
 > **Made a mistake?** Press **Undo** within 10 minutes to remove what you just created.
 
-### For leads: paste a list
+### FOR LEADS: paste a list
 
 Press **Paste a list** in the Assign tab, and put one task on each line:
 
@@ -135,17 +146,6 @@ Run CFD on fuselage #VFD
 | A date at the end | The deadline: `today`, `tomorrow`, `fri`, `jan 8`, `1/8` or `2027-01-08` |
 
 If a name could mean two people, the bot marks that row so you can pick the right one.
-
-### If something isn't working
-
-| What you see | What to do |
-|---|---|
-| "You're not linked to Notion yet" | Ask a VFS officer to link you |
-| A task is missing | Try **All sprints**. Then check in Notion that you're the **Assignee** and it isn't finished |
-| The board is empty | You may have nothing open this sprint. Try **All sprints** |
-| "Only leads can assign tasks" | Ask an officer for a lead role |
-| A command doesn't show up | Restart Discord, and check you're in the VFS Business Team server. The bot only works there for now |
-| "Something went wrong" | Wait a minute and try again. If it keeps happening, tell an officer what you clicked |
 
 ## Additional features
 

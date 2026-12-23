@@ -48,7 +48,7 @@ export function howtoCard(origin: string, isAdmin: boolean) {
           section(
             "**Not linked yet?** Ask a VFS officer to link you.\n**Task missing?** Try **All sprints** first.",
             "Fix a problem",
-            "#if-something-isnt-working",
+            "#6-troubleshooting",
           ),
         ],
       },
@@ -62,7 +62,7 @@ export function howtoCard(origin: string, isAdmin: boolean) {
               "- `/bulkadd`: up to 15, one per line, like `Order supplies @alex #uplift fri`\n" +
               "-# You can undo any of these for 10 minutes.",
             "How to assign",
-            "#for-leads-assign-tasks",
+            "#7-for-leads-assign-tasks",
           ),
           ...(isAdmin
             ? [
