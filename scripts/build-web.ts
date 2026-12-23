@@ -33,6 +33,8 @@ const slug = (title: string) =>
   title.toLowerCase().replace(/<[^>]+>|&[^;]+;/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const html = (await marked.parse(await readFile("docs/howto.md", "utf8")))
   .replace(/<!--.*?-->\s*/gs, "")
+  // GitHub's alert syntax, so the guide reads properly there too
+  .replace(/<blockquote>\s*<p>\[!(CAUTION|NOTE)\]\s*/g, (_, kind: string) => `<blockquote class="${kind.toLowerCase()}"><p>`)
   .replaceAll("<table>", '<div class="table"><table>')
   .replaceAll("</table>", "</table></div>")
   .replaceAll('src="howto/', 'src="/howto/'); // next to the guide in docs/, and in public/
@@ -43,8 +45,12 @@ const panels = parts.map((part) => {
   const id = slug(title);
   const menu: string[] = [];
   const body = part.replace(/<h2>.*?<\/h2>/, `<h2>${title}</h2>`).replace(/<h3>(.*?)<\/h3>/g, (_, heading: string) => {
-    menu.push(`<a href="#${slug(heading)}">${heading}</a>`);
-    return `<h3 id="${slug(heading)}">${heading}</h3>`;
+    // "1. Open your board" is a step, and its number goes in a circle
+    const step = heading.match(/^(\d+)\. (.*)/);
+    const label = step ? `<span class="num">${step[1]}</span><span>${step[2]}</span>` : heading;
+    const kind = step ? ' class="step"' : "";
+    menu.push(`<a href="#${slug(heading)}"${kind}>${label}</a>`);
+    return `<h3 id="${slug(heading)}"${kind}>${label}</h3>`;
   });
   tabs.push(`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="${id}">${title}</a>`);
   return `<section role="tabpanel" id="${id}" aria-labelledby="tab-${id}"><nav aria-label="${title}">${menu.join("\n")}</nav><div>${body}</div></section>`;

@@ -753,10 +753,17 @@ describe("Adding tasks from a command", () => {
     const { type, data } = await run("0");
     expect(type).toBe(4);
     expect(data.flags).toBe((1 << 15) | 64);
-    const parts = data.components[0].components;
-    const words = parts.map((p: any) => p.content ?? "").join("");
+    const all = JSON.stringify(data.components);
+    const words = [...all.matchAll(/"content":"(.*?)"[,}]/g)].map((m) => m[1]).join("");
+    expect(words).toMatch(/deepview.*quickadd/);
     expect(words.length).toBeLessThanOrEqual(4000);
-    expect(parts.at(-1).components[0].url).toBe("https://bot.example/howto/");
+    expect(all).toContain('"url":"https://bot.example/howto/"');
+    // Every link to a heading must match one in the guide
+    const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/ +/g, "-");
+    const headings = [...readFileSync("docs/howto.md", "utf8").matchAll(/^### (.+)/gm)].map((m) => slug(m[1]));
+    const links = [...JSON.stringify(await run("32")).matchAll(/howto\/#([\w-]+)/g)].map((m) => m[1]);
+    expect(links).toHaveLength(3);
+    for (const id of links) expect(headings).toContain(id);
     expect(words).not.toMatch(/linkall/);
     expect(JSON.stringify(await run("32"))).toMatch(/linkall/);
   });
