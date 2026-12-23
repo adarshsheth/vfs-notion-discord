@@ -1,0 +1,135 @@
+<!doctype html>
+<!-- Source for onboarding-flow.png. To rebuild it, open this at 1600px wide and take a screenshot. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>How VFS onboarding will work</title>
+<style>
+  @font-face { font-family: Plex; font-weight: 400; src: url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2); }
+  @font-face { font-family: Plex; font-weight: 500; src: url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2); }
+  @font-face { font-family: Plex; font-weight: 600; src: url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2); }
+  :root { --ink: #1f2024; --quiet: #5d5f68; --line: #b9bac2; --officer: #b4540a; --member: #4a50cf; --auto: #5d5f68; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1600px; padding: 52px 56px 48px; background: #f2f2f0; color: var(--ink); font: 17px/1.42 Plex, sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 34px; }
+  h1 { font-size: 40px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
+  header p { font-size: 20px; color: var(--quiet); margin-top: 6px; }
+  .legend { display: flex; gap: 10px; }
+  .legend span { padding: 7px 14px; border-radius: 8px; font-weight: 500; font-size: 16px; }
+  .card { position: relative; border-radius: 12px; padding: 15px 18px 16px; background: #fff; border: 1.5px solid #dcdce0; }
+  .card b, .legend span { color: var(--c); }
+  .card b { display: block; font-weight: 600; font-size: 20px; line-height: 1.25; margin-bottom: 5px; }
+  .card p { color: #44464e; }
+  .officer { --c: var(--officer); background: #fdf1e4; border-color: #eebf93; }
+  .member { --c: var(--member); background: #ececfd; border-color: #b9bcf3; }
+  .auto { --c: var(--ink); background: #fff; }
+  .legend .auto { border: 1.5px solid #dcdce0; }
+  .top { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 56px; }
+  .top .card + .card::before { content: ""; position: absolute; right: 100%; top: 50%; width: 42px; border-top: 2.5px solid var(--line); margin-right: 13px; }
+  .top .card + .card::after { content: ""; position: absolute; right: 100%; top: 50%; margin: -7px 3px 0 0; border: 8px solid transparent; border-left: 11px solid var(--line); border-right: 0; transform: translateY(1px); }
+  /* From the last card down to the four columns */
+  .split { position: relative; height: 62px; }
+  .split::before { content: ""; position: absolute; right: 236px; top: 0; height: 30px; border-left: 2.5px solid var(--line); }
+  .split::after, .merge::after { content: ""; position: absolute; left: 11.79%; right: calc(11.79% - 2.5px); top: 30px; border-top: 2.5px solid var(--line); }
+  .cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
+  .col { position: relative; display: flex; flex-direction: column; }
+  .col::before { content: ""; position: absolute; left: 50%; top: -32px; height: 22px; border-left: 2.5px solid var(--line); }
+  .col h2 { font-size: 24px; font-weight: 600; text-align: center; margin: 0 0 12px; }
+  .arrow { height: 28px; position: relative; flex: none; }
+  .arrow::before { content: ""; position: absolute; left: 50%; top: 3px; height: 15px; border-left: 2.5px solid var(--line); }
+  .arrow::after { content: ""; position: absolute; left: 50%; margin-left: -6.8px; top: 15px; border: 8px solid transparent; border-top: 11px solid var(--line); border-bottom: 0; }
+  .grow { flex: 1; min-height: 24px; position: relative; }
+  .grow::before { content: ""; position: absolute; left: 50%; top: 3px; bottom: -33px; border-left: 2.5px solid var(--line); }
+  .notes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; margin-top: 28px; }
+  .backup { color: #44464e; font-size: 16px; padding: 0 18px; }
+  .backup strong { display: block; font-weight: 600; font-size: 17px; color: var(--ink); margin-bottom: 2px; }
+  .merge { position: relative; height: 62px; }
+  .merge::before { content: ""; position: absolute; left: 50%; top: 30px; height: 20px; border-left: 2.5px solid var(--line); }
+  .merge i { position: absolute; left: 50%; top: 47px; margin-left: -6.8px; border: 8px solid transparent; border-top: 11px solid var(--line); border-bottom: 0; }
+  .end { background: #1f2024; border-color: #1f2024; text-align: center; padding: 20px 60px 22px; }
+  .end b { color: #fff; font-size: 24px; }
+  .end p { color: #d2d3d9; font-size: 18px; }
+  .servers { margin-top: 26px; padding: 22px 18px 0; border-top: 1.5px solid #d6d6da; display: grid; grid-template-columns: 333px 1fr; gap: 28px; }
+  .servers h2 { font-size: 22px; font-weight: 600; line-height: 1.25; }
+  .servers div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 28px; }
+  .servers span { color: #44464e; }
+  .servers strong { font-weight: 600; color: var(--ink); }
+</style>
+<header>
+  <div>
+    <h1>How VFS onboarding will work</h1>
+    <p>An officer changes one status. Everything after that starts by itself.</p>
+  </div>
+  <div class="legend"><span class="officer">Officer or lead</span><span class="member">New member</span><span class="auto">Automatic</span></div>
+</header>
+
+<div class="top">
+  <div class="card officer"><b>Set the applicant to Offered</b><p>On tamuvfs.org, pick their program, sub-team and role. This is the only setup step done by hand. Lead roles need a second officer's OK.</p></div>
+  <div class="card auto"><b>The offer email goes out</b><p>One button to accept, plus a preview of the steps ahead. It has no server invites, so people who decline never get in.</p></div>
+  <div class="card member"><b>Accept, and open the welcome page</b><p>A personal checklist on tamuvfs.org that saves their progress. They confirm their full name and TAMU email.</p></div>
+</div>
+<div class="split"></div>
+
+<div class="cols">
+  <div class="col">
+    <h2>Discord</h2>
+    <div class="card member"><b>Press Connect Discord</b><p>They approve once. We know their exact account, so no name matching.</p></div>
+    <div class="arrow"></div>
+    <div class="card auto"><b>Added to the right servers</b><p>Their nickname is already set to their full name.</p></div>
+    <div class="arrow"></div>
+    <div class="card member"><b>Press Get started</b><p>Until then they only see #start-here and #resources. They tick that they've read the rules.</p></div>
+    <div class="arrow"></div>
+    <div class="card auto"><b>Roles given, channels open</b><p>Based on their program, sub-team and position.</p></div>
+    <div class="grow"></div>
+  </div>
+  <div class="col">
+    <h2>Notion</h2>
+    <div class="card member"><b>Join the workspace</b><p>With the invite link on the welcome page and their TAMU email.</p></div>
+    <div class="arrow"></div>
+    <div class="card auto"><b>Accounts linked</b><p>The bot checks every 15 minutes, finds their email, and connects Notion to Discord.</p></div>
+    <div class="arrow"></div>
+    <div class="card auto"><b>Onboarding task assigned</b><p>It shows up in /deepview, so they learn the task system by using it.</p></div>
+    <div class="grow"></div>
+  </div>
+  <div class="col">
+    <h2>Progress</h2>
+    <div class="card auto"><b>Onboarding task created</b><p>As soon as they accept, with a checklist for their program and role.</p></div>
+    <div class="arrow"></div>
+    <div class="card auto"><b>Steps tick themselves</b><p>Discord, rules and Notion are automatic. The member or their lead ticks the rest.</p></div>
+    <div class="arrow"></div>
+    <div class="card officer"><b>See who is stuck</b><p>Officers see each person's current step. Reminders go out after a few days, then their lead is told.</p></div>
+    <div class="grow"></div>
+  </div>
+  <div class="col">
+    <h2>Training</h2>
+    <div class="card auto"><b>The right AI trainer file</b><p>Matched to their role, behind a login, with instructions.</p></div>
+    <div class="arrow"></div>
+    <div class="card member"><b>Essentials first</b><p>Before the first meeting: VFS, their program, their role and safety.</p></div>
+    <div class="arrow"></div>
+    <div class="card member"><b>Full training</b><p>About 3 to 5 hours, spread over the first few weeks.</p></div>
+    <div class="arrow"></div>
+    <div class="card officer"><b>Talk with their lead</b><p>They go over whatever the trainer couldn't answer.</p></div>
+    <div class="grow"></div>
+  </div>
+</div>
+<div class="merge"><i></i></div>
+<div class="card end"><b>Ready to work</b><p>If they change program or leave, an officer updates tamuvfs.org and their roles change or disappear the same way.</p></div>
+
+<div class="notes">
+  <div class="backup"><strong>If Connect Discord fails</strong>A one-use 48-hour invite, then a permanent invite with no access. Both ask for a personal code.</div>
+  <div class="backup"><strong>If Notion doesn't link</strong>/linkself shows what it found in Discord and in Notion, and how to fix a mismatch.</div>
+  <div class="backup"><strong>Privacy</strong>Application details stay on tamuvfs.org. Discord only gets a name and roles.</div>
+  <div class="backup"><strong>Keeping training current</strong>Every file is built from shared pieces, so each fact is updated once.</div>
+</div>
+
+<div class="servers">
+  <h2>Who joins which Discord server</h2>
+  <div>
+    <span><strong>VFD</strong> members: VFD</span>
+    <span><strong>UpLift</strong> members: UpLift</span>
+    <span><strong>A3M</strong> organizers: A3M</span>
+    <span><strong>Business Team</strong>: Business</span>
+    <span><strong>eVAIR</strong> members: eVAIR, never A3M</span>
+    <span><strong>Program leads</strong>: their own, plus Business</span>
+  </div>
+</div>
+</html>
