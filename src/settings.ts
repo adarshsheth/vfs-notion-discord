@@ -28,15 +28,26 @@ export interface PropertyNames {
     program: string;
     deadline: string;
     completedOn: string;
+    /** Optional: the Assign tab writes the lead's name here */
+    assignedBy?: string;
   };
   discordIds: {
     notionUser: string;
     discordId: string;
-    /** Optional: /link_all writes each person's Discord name here */
+    /** Optional: /linkall writes each person's Discord name here */
     discordName?: string;
-    /** Optional: /link_all explains here how each row was matched, or why it wasn't */
+    /** Optional: /linkall explains here how each row was matched, or why it wasn't */
     linkNotes?: string;
+    /** Optional checkbox: tick it to let someone assign tasks */
+    lead?: string;
   };
+}
+
+export interface Leads {
+  /** Discord roles, by name or ID, whose members can assign tasks */
+  roles: string[];
+  /** Discord roles, by name or ID, that put someone in a program. Default: the role with the program's name. */
+  programRoles?: Record<string, string[]>;
 }
 
 export const DEEP_VIEW_MODES = ["link", "activity"] as const;
@@ -46,6 +57,8 @@ export interface BotConfig {
   timezone: string;
   /** What the dashboard's Deep View button opens. Default "link". */
   deepView?: DeepViewMode;
+  /** Who can assign tasks in Deep View, besides people ticked as Lead in Notion. */
+  leads?: Leads;
   notion: PropertyNames;
   briefs: Brief[];
 }
@@ -58,8 +71,9 @@ export const DEFAULT_NAMES: PropertyNames = {
     program: "Program",
     deadline: "Deadline",
     completedOn: "Completed On",
+    assignedBy: "Assigned By",
   },
-  discordIds: { notionUser: "Notion User", discordId: "Discord ID", discordName: "Discord Name", linkNotes: "Link Notes" },
+  discordIds: { notionUser: "Notion User", discordId: "Discord ID", discordName: "Discord Name", linkNotes: "Link Notes", lead: "Lead" },
 };
 
 /** Minutes after midnight, or undefined if it isn't "HH:MM". */
@@ -78,6 +92,14 @@ export function configProblems(config: BotConfig): string[] {
   }
   if (config.deepView !== undefined && !DEEP_VIEW_MODES.includes(config.deepView)) {
     problems.push(`deepView should be "link" or "activity", not "${config.deepView}".`);
+  }
+  const roleLists: [string, unknown][] = config.leads
+    ? [["roles", config.leads.roles], ...Object.entries(config.leads.programRoles ?? {}).map(([p, r]): [string, unknown] => [`programRoles.${p}`, r])]
+    : [];
+  for (const [key, roles] of roleLists) {
+    if (!Array.isArray(roles) || roles.some((r) => typeof r !== "string" || !r.trim())) {
+      problems.push(`leads.${key} should be a list of Discord role names or IDs in quotes, e.g. ["Leadership"].`);
+    }
   }
   const names = new Set<string>();
   for (const brief of config.briefs) {

@@ -57,6 +57,8 @@ export interface TasksSchema {
   sprintsSourceId: string;
   deadline?: string;
   completedOn?: string;
+  /** Optional: who created the task from Deep View's Assign tab */
+  assignedBy?: string;
   program?: string;
   programOptions: string[];
   relations: Props; // name -> relation config, to find the link to the roster
@@ -70,6 +72,8 @@ export interface RosterSchema {
   discordId: string;
   discordName?: string;
   linkNotes?: string;
+  /** Optional checkbox: this person can assign tasks */
+  lead?: string;
 }
 
 export interface SprintsSchema {
@@ -134,6 +138,7 @@ export function parseTasksSchema(source: Json, names: PropertyNames["tasks"] = D
     sprintsSourceId: props[sprint!].relation.data_source_id,
     deadline: findProperty(props, "date", [names.deadline, "Deadline", "Due", "Due Date"], false),
     completedOn: findProperty(props, "date", [names.completedOn, "Completed On"], false),
+    assignedBy: findProperty(props, "rich_text", [names.assignedBy ?? "Assigned By", "Assigned By"], false),
     program,
     programOptions: program ? (props[program].select?.options ?? []).map((o: Json) => o.name) : [],
     relations,
@@ -156,6 +161,7 @@ export function parseRosterSchema(source: Json, names: PropertyNames["discordIds
     discordId: discordId!,
     discordName: findProperty(props, "rich_text", [names.discordName ?? "Discord Name", "Discord Name"], false),
     linkNotes: findProperty(props, "rich_text", [names.linkNotes ?? "Link Notes", "Link Notes"], false),
+    lead: findProperty(props, "checkbox", [names.lead ?? "Lead", "Lead"], false),
   };
 }
 
@@ -216,6 +222,19 @@ export interface RosterEntry {
   discordId: string;
   discordName: string;
   linkNotes: string;
+  /** "Lead" is ticked on their row */
+  lead?: boolean;
+}
+
+export interface NewTask {
+  name: string;
+  program?: string;
+  /** YYYY-MM-DD */
+  deadline?: string;
+  sprintId?: string;
+  assignees: RosterEntry[];
+  /** The lead's name */
+  assignedBy: string;
 }
 
 export function taskUrl(id: string): string {
@@ -397,6 +416,7 @@ export class Notion {
       discordId: plainText(props[schema.discordId]),
       discordName: schema.discordName ? plainText(props[schema.discordName]) : "",
       linkNotes: schema.linkNotes ? plainText(props[schema.linkNotes]) : "",
+      lead: schema.lead ? props[schema.lead]?.checkbox === true : false,
     };
   }
 
@@ -439,6 +459,33 @@ export class Notion {
   }
 
   // Tasks
+
+  /** Add a task in the first unfinished status, and return its ID. */
+  async createTask(task: NewTask): Promise<string> {
+    const { tasks: schema, teamMember } = await this.schemas();
+    const status = schema.statuses.find((s) => !s.isDone);
+    const properties: Json = {
+      [schema.title]: { title: [{ text: { content: task.name } }] },
+      // Someone with two Notion accounts gets the task on the first one only
+      [schema.assignee]: { people: task.assignees.map((a) => ({ id: a.notionUserIds[0] })) },
+    };
+    if (status) properties[schema.status] = { status: { id: status.id } };
+    if (task.sprintId) properties[schema.sprint] = { relation: [{ id: task.sprintId }] };
+    if (task.program && schema.program) properties[schema.program] = { select: { name: task.program } };
+    if (task.deadline && schema.deadline) properties[schema.deadline] = { date: { start: task.deadline } };
+    if (teamMember) properties[teamMember] = { relation: task.assignees.map((a) => ({ id: a.pageId })) };
+    if (schema.assignedBy) properties[schema.assignedBy] = { rich_text: [{ text: { content: task.assignedBy } }] };
+    const page = await this.request("POST", "pages", {
+      parent: { type: "data_source_id", data_source_id: schema.sourceId },
+      properties,
+    });
+    return page.id;
+  }
+
+  /** Move a page to Notion's trash, where it can be restored for 30 days. */
+  async trashPage(pageId: string): Promise<void> {
+    await this.request("PATCH", `pages/${pageId}`, { in_trash: true });
+  }
 
   async currentSprints(): Promise<Sprint[]> {
     const { sprints } = await this.schemas();

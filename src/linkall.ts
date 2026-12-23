@@ -1,5 +1,5 @@
 /**
- * /link_all: link everyone whose Discord name matches their name in the Discord ID
+ * /linkall: link everyone whose Discord name matches their name in the Discord ID
  * database, and explain in that database every row it couldn't link.
  */
 
@@ -90,19 +90,19 @@ export function planLinks(entries: RosterEntry[], members: GuildMember[], trackN
       }
       const notes = found.includes(member)
         ? entry.linkNotes.startsWith("Linked automatically") ? entry.linkNotes : "Linked."
-        : "Linked by hand with /link_member. Their Discord name doesn't match this row's name.";
+        : "Linked by hand with /linkmember. Their Discord name doesn't match this row's name.";
       return [entry, { discordId: member.id, discordName: member.shown, linkNotes: notes }];
     }
     const free = found.filter((m) => !linkedTo.has(m.id));
     const taken = found.filter((m) => linkedTo.has(m.id));
     if (!found.length) {
-      return [entry, { discordId: "", discordName: "", linkNotes: "No Discord member has this name. Use /link_member, or make their server nickname match." }];
+      return [entry, { discordId: "", discordName: "", linkNotes: "No Discord member has this name. Use /linkmember, or make their server nickname match." }];
     }
     if (free.length > 1) {
       return [entry, {
         discordId: "",
         discordName: free.map((m) => m.shown).join(", "),
-        linkNotes: `${free.length} Discord members match: ${free.map(who).join("; ")}. Use /link_member to pick the right one.`,
+        linkNotes: `${free.length} Discord members match: ${free.map(who).join("; ")}. Use /linkmember to pick the right one.`,
       }];
     }
     if (free.length === 1) {
@@ -112,14 +112,14 @@ export function planLinks(entries: RosterEntry[], members: GuildMember[], trackN
         return [entry, {
           discordId: "",
           discordName: member.shown,
-          linkNotes: `${who(member)} matches ${rows.length} rows: ${rows.map((r) => r.name).join(", ")}. Use /link_member to pick the right one.`,
+          linkNotes: `${who(member)} matches ${rows.length} rows: ${rows.map((r) => r.name).join(", ")}. Use /linkmember to pick the right one.`,
         }];
       }
       const extra = taken.length ? ` Also matches ${taken.map(who).join("; ")}, who is linked to another row.` : "";
       return [entry, { discordId: member.id, discordName: member.shown, linkNotes: `Linked automatically: the Discord name matches.${extra}` }];
     }
     const others = taken.map((m) => `${who(m)}, who is linked to ${linkedTo.get(m.id)!.name}`).join("; ");
-    return [entry, { discordId: "", discordName: taken.map((m) => m.shown).join(", "), linkNotes: `Matches ${others}. Use /link_member if that's wrong.` }];
+    return [entry, { discordId: "", discordName: taken.map((m) => m.shown).join(", "), linkNotes: `Matches ${others}. Use /linkmember if that's wrong.` }];
   });
 
   const differs = (entry: RosterEntry, state: RowState) =>

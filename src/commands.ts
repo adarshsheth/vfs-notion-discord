@@ -5,14 +5,32 @@
 
 import { ADMIN_PERMISSION } from "./discord.ts";
 
+const person = (name: string, description: string) => ({ type: 3, name, description, required: false, autocomplete: true });
+
+// Discord only allows lowercase names, so no camelCase
 export const COMMANDS = [
+  { name: "deepview", description: "Open your task board" },
   {
-    name: "deploy_dashboard",
+    // Everyone sees these two, but only leads can use them: see src/assign.ts
+    name: "quickadd",
+    description: "Leads: add one task",
+    options: [
+      { type: 3, name: "task", description: "What needs doing", required: true },
+      person("person", "Who it's for. People in your programs are listed first"),
+      { type: 3, name: "deadline", description: "Like fri, tomorrow, jan 8 or 1/8", required: false },
+      person("program", "Default: your own program, if you lead just one"),
+      person("person2", "Someone else to share it with"),
+      person("person3", "Someone else to share it with"),
+    ],
+  },
+  { name: "bulkadd", description: "Leads: add several tasks at once, one per line" },
+  {
+    name: "deploydashboard",
     description: "Post the task dashboard in this channel",
     default_member_permissions: ADMIN_PERMISSION,
   },
   {
-    name: "link_member",
+    name: "linkmember",
     description: "Connect a Discord member to their row in the Discord ID database",
     default_member_permissions: ADMIN_PERMISSION,
     options: [
@@ -27,12 +45,12 @@ export const COMMANDS = [
     ],
   },
   {
-    name: "link_all",
+    name: "linkall",
     description: "Link everyone whose Discord name matches their name in the Discord ID database",
     default_member_permissions: ADMIN_PERMISSION,
   },
   {
-    name: "preview_brief",
+    name: "previewbrief",
     description: "See a weekly brief now, privately, or post it to its channel",
     default_member_permissions: ADMIN_PERMISSION,
     options: [

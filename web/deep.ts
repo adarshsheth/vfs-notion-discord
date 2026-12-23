@@ -6,6 +6,8 @@
  */
 
 import { DiscordSDK } from "@discord/embedded-app-sdk";
+import { openAssign } from "./assign.ts";
+import { el } from "./dom.ts";
 
 interface Status {
   id: string;
@@ -32,6 +34,8 @@ interface Board {
   statuses: Status[];
   doneStatusId: string | null;
   tasks: Task[] | null;
+  /** Leads also get the Assign tab */
+  isLead: boolean;
 }
 
 const MAX_PER_REQUEST = 15;
@@ -48,6 +52,7 @@ type Scope = "current" | "all";
 const SCOPE_KEY = "deep-view-scope";
 
 const view = {
+  tab: "mine" as "mine" | "assign",
   scope: (sessionStorage.getItem(SCOPE_KEY) === "all" ? "all" : "current") as Scope,
   when: "all" as "all" | "late" | "week" | "later" | "none",
   program: "all",
@@ -111,26 +116,6 @@ async function signIn(): Promise<void> {
   const { access_token } = await api<{ access_token: string }>("token", { code });
   await sdk.commands.authenticate({ access_token });
   auth = `Bearer ${access_token}`;
-}
-
-// --- Small DOM helpers. Text from Notion only ever goes in through textContent. ------------
-
-type Child = Node | string | null | undefined | false;
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Record<string, any> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === undefined || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else if (key in node && typeof value !== "string") (node as any)[key] = value;
-    else node.setAttribute(key, value === true ? "" : String(value));
-  }
-  for (const child of children) if (child) node.append(child);
-  return node;
 }
 
 const app = document.getElementById("app")!;
@@ -349,8 +334,44 @@ async function switchScope(scope: Scope): Promise<void> {
 /** So the action bar only slides in when it first appears, not on every tick */
 let barShown = false;
 
+/** "My tasks" and "Assign", for leads only. Everyone else has just the one view. */
+function tabs(): HTMLElement | null {
+  if (!board?.isLead) return null;
+  const tab = (key: typeof view.tab, label: string) =>
+    el("button", { class: view.tab === key ? "on" : "", "aria-current": view.tab === key ? "page" : undefined, onclick: () => switchTab(key) }, label);
+  return el("nav", { class: "tabs", "aria-label": "Views" }, tab("mine", "My tasks"), tab("assign", "Assign"));
+}
+
+function assignHeader(): HTMLElement {
+  return el(
+    "div",
+    {},
+    tabs(),
+    el("h1", {}, "Assign tasks"),
+    el("p", { class: "sub" }, "Nothing is saved to Notion until you press Create."),
+  );
+}
+
+async function switchTab(tab: typeof view.tab): Promise<void> {
+  if (view.tab === tab || view.busy) return;
+  view.tab = tab;
+  barShown = false;
+  if (tab === "mine") {
+    render();
+    await load(false); // Pick up anything they just assigned themselves
+    return;
+  }
+  try {
+    await openAssign({ root: app, header: assignHeader, api, toast });
+  } catch (error) {
+    view.tab = "mine";
+    render();
+    toast((error as Error).message, "error");
+  }
+}
+
 function render(): void {
-  if (!board) return;
+  if (!board || view.tab !== "mine") return;
   const { member, sprint, statuses, doneStatusId, tasks, scope } = board;
   const late = tasks?.filter((t) => t.late).length ?? 0;
   const scopeButton = (value: Scope, label: string) =>
@@ -365,6 +386,7 @@ function render(): void {
     el(
       "div",
       {},
+      tabs(),
       el("h1", {}, member.name),
       el(
         "p",

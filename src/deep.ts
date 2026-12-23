@@ -14,11 +14,13 @@ import { errorMessage, notionFor } from "./interactions.ts";
 import { daysUntil, isLate, taskUrl } from "./notion.ts";
 import type { Notion, RosterEntry, StatusOption, Task } from "./notion.ts";
 import { addDays } from "./brief.ts";
+import { assignOptions, createTasks, leadStatus, MAX_NEW_TASKS } from "./assign.ts";
 
 export const DEEP_PATH = "/deep/";
 export const LINK_MINUTES = 60;
 /** Changes per request, to stay inside Cloudflare's 50 requests a run. The page sends more in turns. */
 export const MAX_CHANGES = 15;
+const UNDO_MINUTES = 10;
 
 class AuthError extends UserError {}
 
@@ -38,14 +40,15 @@ function linkKey(env: Env): Promise<CryptoKey> {
   ]);
 }
 
-export async function makeLinkToken(env: Env, discordId: string, now = Date.now()): Promise<string> {
-  const payload = toBase64Url(encoder.encode(JSON.stringify({ u: discordId, e: now + LINK_MINUTES * 60_000 })));
-  const signature = await crypto.subtle.sign("HMAC", await linkKey(env), encoder.encode(`deep-view:${payload}`));
+/** The purpose is signed too, so a token made for one thing can't be used for another. */
+async function sign(env: Env, purpose: string, data: object): Promise<string> {
+  const payload = toBase64Url(encoder.encode(JSON.stringify(data)));
+  const signature = await crypto.subtle.sign("HMAC", await linkKey(env), encoder.encode(`${purpose}:${payload}`));
   return `${payload}.${toBase64Url(new Uint8Array(signature))}`;
 }
 
-/** The Discord ID a link was made for, or undefined if it's forged or expired. */
-export async function readLinkToken(env: Env, token: string, now = Date.now()): Promise<string | undefined> {
+/** What was signed, or undefined if it's forged or expired. */
+async function unsign(env: Env, purpose: string, token: string, now: number): Promise<any> {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return undefined;
   try {
@@ -53,14 +56,24 @@ export async function readLinkToken(env: Env, token: string, now = Date.now()): 
       "HMAC",
       await linkKey(env),
       fromBase64Url(signature),
-      encoder.encode(`deep-view:${payload}`),
+      encoder.encode(`${purpose}:${payload}`),
     );
     if (!valid) return undefined;
-    const { u, e } = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
-    return typeof u === "string" && typeof e === "number" && now < e ? u : undefined;
+    const data = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+    return typeof data.e === "number" && now < data.e ? data : undefined;
   } catch {
     return undefined;
   }
+}
+
+export function makeLinkToken(env: Env, discordId: string, now = Date.now()): Promise<string> {
+  return sign(env, "deep-view", { u: discordId, e: now + LINK_MINUTES * 60_000 });
+}
+
+/** The Discord ID a link was made for, or undefined if it's forged or expired. */
+export async function readLinkToken(env: Env, token: string, now = Date.now()): Promise<string | undefined> {
+  const data = await unsign(env, "deep-view", token, now);
+  return typeof data?.u === "string" ? data.u : undefined;
 }
 
 export async function deepLink(env: Env, origin: string, discordId: string): Promise<string> {
@@ -223,13 +236,43 @@ export async function handleDeepApi(request: Request, env: Env, route: string): 
     if (!entry) {
       return reply({
         notLinked: true,
-        message: "You're not linked to Notion yet. Ask a server admin to run /link_all or /link_member.",
+        message: "You're not linked to Notion yet. Ask a server admin to run /linkall or /linkmember.",
       });
     }
 
     if (route === "board" && request.method === "GET") {
       const scope: Scope = new URL(request.url).searchParams.get("scope") === "all" ? "all" : "current";
-      return reply(await board(notion, entry, scope));
+      const [data, lead] = await Promise.all([board(notion, entry, scope), leadStatus(env, entry)]);
+      return reply({ ...data, isLead: lead.isLead });
+    }
+
+    if (["assign", "create", "undo"].includes(route)) {
+      const lead = await leadStatus(env, entry);
+      if (!lead.isLead) return reply({ error: "Only leads can assign tasks." }, 403);
+      if (route === "assign" && request.method === "GET") return reply(await assignOptions(notion, env, lead.roles));
+      const body = (await request.json().catch(() => ({}))) as { tasks?: unknown; undo?: unknown };
+      if (route === "create" && request.method === "POST") {
+        const result = await createTasks(notion, entry, body.tasks);
+        // Proof that this lead made exactly these tasks, so undo can't delete anything else
+        const ids = result.created.map((t) => t.id);
+        const undo = ids.length ? await sign(env, "undo", { u: discordId, i: ids, e: Date.now() + UNDO_MINUTES * 60_000 }) : null;
+        return reply({ ...result, undo });
+      }
+      if (route === "undo" && request.method === "POST") {
+        const made = typeof body.undo === "string" ? await unsign(env, "undo", body.undo, Date.now()) : undefined;
+        if (made?.u !== discordId) return reply({ error: "It's too late to undo that. Delete the tasks in Notion instead." }, 400);
+        let removed = 0;
+        const ids: string[] = made.i.slice(0, MAX_NEW_TASKS);
+        for (const id of ids) {
+          try {
+            await notion.trashPage(id);
+            removed++;
+          } catch (error) {
+            console.error("Couldn't undo a task", error);
+          }
+        }
+        return reply({ removed, failed: ids.length - removed });
+      }
     }
 
     if (route === "set" && request.method === "POST") {

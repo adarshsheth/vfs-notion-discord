@@ -16,9 +16,9 @@ Notion stays the source of truth. The bot runs free on Cloudflare Workers, so no
 |---|---|---|
 | Tokens, which Discord server, which Notion databases | Cloudflare secrets, plus `.env` on whoever ran setup | `npm run setup`. Press Enter to keep anything that hasn't changed |
 | Timezone, Notion column names, weekly briefs (sub-team, channel, day, time, contents) | [`bot.config.ts`](bot.config.ts), in this repo | Edit it, then push to GitHub. See [Updating the bot](#updating-the-bot) |
-| Which channel has the dashboard buttons | Wherever you ran `/deploy_dashboard` | Run `/deploy_dashboard` in the new channel and delete the old message |
+| Which channel has the dashboard buttons | Wherever you ran `/deploydashboard` | Run `/deploydashboard` in the new channel and delete the old message |
 | Whether Deep View opens as a link or a Discord Activity | `deepView` in [`bot.config.ts`](bot.config.ts) | See [Deep View](#deep-view) |
-| Who is who | The Discord ID database in Notion | Add a row, then `/link_all` or `/link_member` |
+| Who is who | The Discord ID database in Notion | Add a row, then `/linkall` or `/linkmember` |
 | Programs, sprints, views, formulas | Notion | Edit them in Notion. If you add a program, add a brief for it in `bot.config.ts` too |
 | Who can use the admin commands | Discord: **Server Settings > Integrations >** the bot | Commands need **Manage Server** by default. You can allow other roles or channels there |
 
@@ -49,9 +49,9 @@ Each column needs the right type. If yours has a different name, put that name i
 | | Team Member | Relation to the Discord ID database | Optional, the bot fills it in, for On-Time Rate |
 | **Discord ID** | Name | Title | Yes, the person's name |
 | | Notion User | Person | Yes |
-| | Discord ID | **Text** (not Number, which corrupts long IDs) | Yes, `/link_all` or `/link_member` fills it in |
-| | Discord Name | Text | Optional, `/link_all` writes each person's Discord name here |
-| | Link Notes | Text | Optional, `/link_all` explains here how each row was matched, or why it wasn't |
+| | Discord ID | **Text** (not Number, which corrupts long IDs) | Yes, `/linkall` or `/linkmember` fills it in |
+| | Discord Name | Text | Optional, `/linkall` writes each person's Discord name here |
+| | Link Notes | Text | Optional, `/linkall` explains here how each row was matched, or why it wasn't |
 | **Sprints** | A status with a `Current` option, or a `Dates` date range | Status or Date | Yes |
 
 Every status in Notion's **Complete** group counts as finished.
@@ -63,7 +63,7 @@ The VFS databases are already set up this way. They also have a **Deadline Healt
 1. Make a Discord account with the team email and turn on two-factor authentication for it. Signed in as that account, create a Team on the [Teams page](https://discord.com/developers/teams). Then invite current members' own accounts as **Admin**. A Team has exactly one owner, and only the owner can hand it over, so the owner should be the account that never leaves.
 2. On the [Applications page](https://discord.com/developers/applications), click **New Application** and choose that Team, **not Personal**. If you already made the app under your own account, use **General Information > Transfer App to Team**.
 3. Optional, for Deep View as an Activity: open **OAuth2**, click **Reset Secret** under Client Secret, and keep it for setup. You can skip this and add it later.
-4. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Turn on **Server Members Intent**, which `/link_all` needs to read the member list, and click **Save Changes**. Then click **Reset Token** and copy the token.
+4. Open **Bot** and turn off **Public Bot**, so only Team members can add it to servers. Turn on **Server Members Intent**, which `/linkall` needs to read the member list, and click **Save Changes**. Then click **Reset Token** and copy the token.
 
 ### 3. Create the Notion connection
 
@@ -96,14 +96,14 @@ Setup also writes everything to `.env` on your computer. Save that file in the t
 ### 5. Turn it on in Discord
 
 1. Add a row to the Discord ID database for each person, with their name and their **Notion User**. Leave **Discord ID** empty.
-2. Run `/link_all`. It links every row whose name matches exactly one person's name in the server, and writes what it found in **Discord Name** and **Link Notes**:
+2. Run `/linkall`. It links every row whose name matches exactly one person's name in the server, and writes what it found in **Discord Name** and **Link Notes**:
    - It tries each member's server nickname, display name and username. Capitals, accents, punctuation and tags like `(Uplift)` or `| Uplift` are ignored.
    - It never changes a row that's already linked, and never links a row when the match isn't certain. Two members with the same name, two rows with the same name, or no match at all are written in **Link Notes** instead.
    - It updates up to 35 rows at a time. If there are more, click **Continue**. Running it again is safe, and only changes what's different.
-3. Sort out the rest with `/link_member`: pick the person, then their row. Unlinked people are listed first. You can also ask people to set their server nickname to their name in Notion, then run `/link_all` again. If someone who isn't linked clicks the button, the bot tells them to ask an admin.
-4. Run `/deploy_dashboard` in the channel where you want the dashboard, then pin the message. It has two buttons, **Legacy View** and **Deep View**. Everyone sees them, but each person only ever sees their own tasks. If you posted a dashboard before Deep View existed, post a new one and delete the old one.
+3. Sort out the rest with `/linkmember`: pick the person, then their row. Unlinked people are listed first. You can also ask people to set their server nickname to their name in Notion, then run `/linkall` again. If someone who isn't linked clicks the button, the bot tells them to ask an admin.
+4. Run `/deploydashboard` in the channel where you want the dashboard, then pin the message. It has two buttons, **Legacy View** and **Deep View**. Everyone sees them, but each person only ever sees their own tasks. If you posted a dashboard before Deep View existed, post a new one and delete the old one.
 
-You don't tell the bot about channels: it posts the dashboard wherever you run `/deploy_dashboard`. If that channel or its category is private, give the bot's role **View Channel**, **Send Messages** and **Embed Links** there. Do the same in each brief's channel.
+You don't tell the bot about channels: it posts the dashboard wherever you run `/deploydashboard`. If that channel or its category is private, give the bot's role **View Channel**, **Send Messages** and **Embed Links** there. Do the same in each brief's channel.
 
 ### 6. Set up the weekly briefs
 
@@ -111,7 +111,7 @@ You don't tell the bot about channels: it posts the dashboard wherever you run `
 2. In [`bot.config.ts`](bot.config.ts), paste each ID into its brief's `channel`, and set `days` and `time`. A brief with no channel is off. The comments in the file explain every option, including which parts to show and whether to notify people with late tasks.
 3. Run `npm run check`. It confirms each channel is in your server and each program exists in Notion.
 4. Push the change to GitHub, or run `npm run deploy`. See [Updating the bot](#updating-the-bot).
-5. In Discord, run `/preview_brief` to see a brief privately. Add `post: True` to post it to its channel now.
+5. In Discord, run `/previewbrief` to see a brief privately. Add `post: True` to post it to its channel now.
 
 Each brief shows:
 
@@ -169,12 +169,12 @@ Either way, if an update adds or changes a slash command, the bot registers it i
 
 | Job | How |
 |---|---|
-| Someone joins | Add a row to the Discord ID database with their name and Notion User, then `/link_all` or `/link_member` |
+| Someone joins | Add a row to the Discord ID database with their name and Notion User, then `/linkall` or `/linkmember` |
 | Someone leaves | Delete their row in the Discord ID database |
 | Add or change a weekly brief | Edit `briefs` in `bot.config.ts`, then push |
 | Rename a Notion column | Rename it in the `notion` section of `bot.config.ts` too, then push |
 | Add a program | Add the option to **Program** in Notion, and a brief for it in `bot.config.ts` |
-| Move the dashboard | `/deploy_dashboard` in the new channel, then delete the old message |
+| Move the dashboard | `/deploydashboard` in the new channel, then delete the old message |
 | Check for problems | `npm run check` (needs `.env`) |
 | Watch errors live | `npm run logs`, or the Worker's **Logs** tab in Cloudflare |
 | Change a token, the server or a database | `npm run setup` |
@@ -212,7 +212,7 @@ To try Deep View locally, run `npm run dev` and open `http://localhost:8787/deep
 | `src/dashboard.ts` | Builds the dashboard and the Legacy View card |
 | `src/deep.ts` | Deep View's private links, Activity sign-in and API |
 | `web/` | The Deep View page, and the terms and privacy pages |
-| `src/linkall.ts` | `/link_all` |
+| `src/linkall.ts` | `/linkall` |
 | `src/brief.ts` | Weekly briefs |
 | `src/sync.ts` | The 15-minute housekeeping |
 | `src/index.ts` | The schedule |

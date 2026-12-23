@@ -13,6 +13,8 @@ import { ENV_KEYS, missingSettings, OPTIONAL_KEYS, parseNotionId, SetupError } f
 import type { Env } from "../src/config.ts";
 import { API, discord, DiscordError, inviteUrl } from "../src/discord.ts";
 import { findProperty, Notion, NotionError } from "../src/notion.ts";
+import type { Schemas } from "../src/notion.ts";
+import { roleMatches } from "../src/assign.ts";
 import { configProblems } from "../src/settings.ts";
 
 const ENV_FILE = ".env";
@@ -420,19 +422,20 @@ async function check(s: Settings): Promise<void> {
   const unlinked = (await notion.roster()).filter((e) => !e.discordId).map((e) => e.name);
   if (unlinked.length) {
     const names = unlinked.length > 10 ? `${unlinked.slice(0, 10).join(", ")} and ${unlinked.length - 10} more` : unlinked.join(", ");
-    console.log(`  ℹ️  ${unlinked.length} not linked to Discord yet. Use /link_all or /link_member: ${names}`);
+    console.log(`  ℹ️  ${unlinked.length} not linked to Discord yet. Use /linkall or /linkmember: ${names}`);
   }
   if (!schemas.roster.discordName || !schemas.roster.linkNotes) {
-    console.log('  ℹ️  The Discord ID database has no "Discord Name" and "Link Notes" Text columns, so /link_all can\'t explain mismatches.');
+    console.log('  ℹ️  The Discord ID database has no "Discord Name" and "Link Notes" Text columns, so /linkall can\'t explain mismatches.');
   }
   try {
     await discord("GET", `/guilds/${env.DISCORD_GUILD_ID}/members?limit=1`, undefined, env.DISCORD_TOKEN);
-    console.log("  ✅ The bot can read the member list, so /link_all works");
+    console.log("  ✅ The bot can read the member list, so /linkall works");
   } catch (error) {
     if (!(error instanceof DiscordError)) throw error;
-    console.log("  ℹ️  /link_all needs Server Members Intent: Developer Portal > your app > Bot > turn it on > Save.");
+    console.log("  ℹ️  /linkall needs Server Members Intent: Developer Portal > your app > Bot > turn it on > Save.");
   }
   await checkBriefs(env, schemas.tasks.programOptions);
+  await checkLeads(env, schemas);
 
   const mode = settings.deepView ?? "link";
   if (!env.DISCORD_CLIENT_SECRET) {
@@ -446,6 +449,19 @@ async function check(s: Settings): Promise<void> {
   } else {
     console.log(`  ✅ Deep View: opens as ${mode === "activity" ? "a Discord Activity" : "a private link"}, and the client secret works`);
   }
+}
+
+/** The lead roles in bot.config.ts exist in Discord, and the optional Notion columns are there. */
+async function checkLeads(env: Env, schemas: Schemas): Promise<void> {
+  const roles: { id: string; name: string }[] = await discord("GET", `/guilds/${env.DISCORD_GUILD_ID}/roles`, undefined, env.DISCORD_TOKEN);
+  const { roles: wanted = [], programRoles = {} } = settings.leads ?? {};
+  const missing = [...wanted, ...Object.values(programRoles).flat()].filter((w) => !roles.some((role) => roleMatches(role, [w])));
+  if (missing.length) console.log(`  ⚠️  leads in bot.config.ts names Discord roles that don't exist: ${missing.join(", ")}`);
+  else console.log(`  ✅ Leads: ${wanted.length ? `anyone with the role ${wanted.join(" or ")}` : "no Discord roles set"}`);
+  const strangers = Object.keys(programRoles).filter((p) => !schemas.tasks.programOptions.includes(p));
+  if (strangers.length) console.log(`  ⚠️  leads.programRoles has programs that aren't in Notion: ${strangers.join(", ")}`);
+  if (!schemas.roster.lead) console.log('  ℹ️  The Discord ID database has no "Lead" Checkbox column, so only Discord roles make someone a lead.');
+  if (!schemas.tasks.assignedBy) console.log('  ℹ️  The Tasks database has no "Assigned By" Text column, so new tasks won\'t say who assigned them.');
 }
 
 /** Each brief's programs exist in Notion, and its channel is in the bot's server. */
@@ -500,8 +516,8 @@ async function main(): Promise<void> {
   }
   await setupCloudflare(settings);
   console.log(
-    "\nDone. In Discord, run /link_all (or /link_member for each person), then /deploy_dashboard." +
-      "\nTry a weekly brief with /preview_brief.",
+    "\nDone. In Discord, run /linkall (or /linkmember for each person), then /deploydashboard." +
+      "\nTry a weekly brief with /previewbrief.",
   );
 }
 

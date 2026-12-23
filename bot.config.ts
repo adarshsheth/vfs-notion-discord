@@ -32,6 +32,24 @@ const config: BotConfig = {
 	deepView: "activity",
 
 	/**
+	 * Who can create tasks for other people, in Deep View's Assign tab. Anyone with one
+	 * of these Discord roles can, and so can anyone with "Lead" ticked in the Notion
+	 * Discord ID database.
+	 *   roles         Role names (capitalisation doesn't matter) or role IDs. An ID keeps
+	 *                 working if the role is renamed: with Developer Mode on, go to Server
+	 *                 Settings > Roles, right-click the role > Copy Role ID.
+	 *   programRoles  Which roles put someone in a program. The Assign tab lists people
+	 *                 and programs that match the lead's own first. A program you leave
+	 *                 out uses the role with the same name, so "Uplift" uses "uplift".
+	 */
+	leads: {
+		roles: ["Program Lead", "Leadership"],
+		programRoles: {
+			Business: ["Business Lead", "Business Partner"],
+		},
+	},
+
+	/**
 	 * The names of the columns the bot uses in your Notion databases. If you rename a
 	 * column in Notion, rename it here too. Capitalisation doesn't matter.
 	 */
@@ -43,13 +61,17 @@ const config: BotConfig = {
 			program: "Program",
 			deadline: "Deadline",
 			completedOn: "Completed On",
+			// Optional Text column: who assigned the task from Deep View
+			assignedBy: "Assigned By",
 		},
 		discordIds: {
 			notionUser: "Notion User",
 			discordId: "Discord ID",
-			// Optional Text columns that /link_all fills in, to help sort out mismatches
+			// Optional Text columns that /linkall fills in, to help sort out mismatches
 			discordName: "Discord Name",
 			linkNotes: "Link Notes",
+			// Optional Checkbox column: tick it to let someone assign tasks
+			lead: "Lead",
 		},
 	},
 
@@ -57,7 +79,7 @@ const config: BotConfig = {
 	 * Weekly briefs: a summary of a sub-team's tasks, posted to a Discord channel on a
 	 * schedule. Add, remove or copy entries as you like. A brief with no channel is off.
 	 *
-	 *   name      Shown as the brief's heading, and in /preview_brief.
+	 *   name      Shown as the brief's heading, and in /previewbrief.
 	 *   programs  Which Program values to include, exactly as spelled in Notion.
 	 *             Leave it out to include every program.
 	 *   channel   The Discord channel ID. In Discord: User Settings > Advanced >

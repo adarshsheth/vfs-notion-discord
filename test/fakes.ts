@@ -65,8 +65,9 @@ export class FakeNotion {
       "Team Member": { type: "relation", relation: { data_source_id: "roster" } },
       Deadline: { type: "date" },
       "Completed On": { type: "date" },
+      "Assigned By": { type: "rich_text" },
     },
-    roster: { Name: { type: "title" }, "Notion User": { type: "people" }, "Discord ID": { type: "rich_text" } },
+    roster: { Lead: { type: "checkbox" }, Name: { type: "title" }, "Notion User": { type: "people" }, "Discord ID": { type: "rich_text" } },
     sprints: {
       "Sprint name": { type: "title" },
       "Sprint status": { type: "status", status: { options: [{ name: "Current" }, { name: "Past" }] } },
@@ -82,6 +83,8 @@ export class FakeNotion {
     roster: [rosterPage("r1", "Sam", "42"), rosterPage("r2", "Alex", "", "u2")],
     sprints: [{ id: "sprint-now", properties: { "Sprint name": { type: "title", title: text("Sprint 4") } } }],
   };
+  /** Lets a test make Notion refuse a new page. */
+  refuse?: (body: any) => boolean;
   /** Lets a test pick which rows a query returns, by data source. */
   filters: Record<string, (row: any, body: any) => boolean> = {};
 
@@ -106,6 +109,11 @@ export class FakeNotion {
       const start = Number(body?.start_cursor ?? 0);
       const more = start + 1 < rows.length;
       return Response.json({ results: rows.slice(start, start + 1), has_more: more, next_cursor: more ? String(start + 1) : null });
+    }
+    if (kind === "pages" && method === "POST") {
+      const id = (this.requests.filter((r) => r.method === "POST" && r.path === "pages").length).toString(16).padStart(32, "a");
+      if (this.refuse?.(body)) return Response.json({ code: "validation_error" }, { status: 400 });
+      return Response.json({ id });
     }
     if (kind === "pages" && method === "GET") {
       return Response.json(this.rows.tasks.find((row) => row.id === id));
@@ -133,6 +141,10 @@ export class FakeNotion {
 
   last(method: string, start: string) {
     return [...this.requests].reverse().find((r) => r.method === method && r.path.startsWith(start))?.body;
+  }
+
+  created() {
+    return this.requests.filter((r) => r.method === "POST" && r.path === "pages").map((r) => r.body.properties);
   }
 
   updates() {

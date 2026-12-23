@@ -35,8 +35,8 @@ Store the team account's password, two-factor codes and recovery codes in the pa
   - Notion: your connection > **Configuration** > refresh the API token
   - If Deep View runs as an Activity: your app > **OAuth2** > **Reset Secret**, and paste it into setup
 - [ ] Put the `.env` file in the repo folder, run `npm install` and `npm run setup`, and paste the new tokens. Press Enter to keep everything else. When setup asks about Cloudflare, make sure it names the team account.
-- [ ] Click **Legacy View** and **Deep View** on the dashboard, and run `/preview_brief`, to confirm it all works.
-- [ ] Run `/link_all` for anyone new, and check **Link Notes** in the Discord ID database for rows it couldn't link.
+- [ ] Click **Legacy View** and **Deep View** on the dashboard, and run `/previewbrief`, to confirm it all works.
+- [ ] Run `/linkall` for anyone new, and check **Link Notes** in the Discord ID database for rows it couldn't link.
 - [ ] Save the new `.env` in the password manager.
 - [ ] Remove the person who left from the Discord Team, Cloudflare and the Notion workspace.
 - [ ] If the person leaving knew the team account's password, change it and save the new one.
@@ -78,7 +78,7 @@ If nobody can get in, replace it. **No data is lost**, because tasks and member 
 
 1. Create a new Discord bot (step 2 in the [README](README.md#2-create-the-discord-bot)).
 2. Run `npm run setup` with the new Discord token. Press Enter to keep the Notion one.
-3. In Discord, run `/deploy_dashboard`, delete the old dashboard message and kick the old bot.
+3. In Discord, run `/deploydashboard`, delete the old dashboard message and kick the old bot.
 
 ## If nobody can get into Cloudflare
 

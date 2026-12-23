@@ -23,6 +23,7 @@ import type { CardOptions } from "./dashboard.ts";
 import { ADMIN_PERMISSION, discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
 import { linkAll } from "./linkall.ts";
 import { Notion, NotionError } from "./notion.ts";
+import { BULK_ADD_FORM, bulkAdd, bulkAddForm, formValues, isUndo, quickAdd, quickAddChoices, undoAdd } from "./quickadd.ts";
 import type { RosterEntry, StatusOption } from "./notion.ts";
 
 type Interaction = any;
@@ -103,7 +104,7 @@ export async function myTasks(env: Env, discordId: string, options: CardOptions 
   const member = await notion.findMember(discordId);
   if (!member) {
     return noticeCard(
-      "You're not linked to Notion yet. Ask a server admin to run `/link_member` and pick you.\n" +
+      "You're not linked to Notion yet. Ask a server admin to run `/linkmember` and pick you.\n" +
         `Your Discord ID is \`${discordId}\`.`,
     );
   }
@@ -140,6 +141,27 @@ function linkAllReply(result: { content: string; more: boolean }) {
   };
 }
 
+/** Open Deep View: as an Activity, or with a private link to it. */
+async function openDeepView(env: Env, origin: string, userId: string): Promise<Response> {
+  if (settings.deepView === "activity") return json({ type: ResponseType.LaunchActivity });
+  return json({
+    type: ResponseType.Message,
+    data: {
+      flags: EPHEMERAL,
+      content:
+        `Here's your Deep View: your whole sprint as a table, with filters and checkboxes. ` +
+        `The link is only for you and works for ${LINK_MINUTES} minutes, so don't share it.`,
+      components: [
+        {
+          type: 1,
+          components: [{ type: 2, style: 5, label: "Open Deep View", url: await deepLink(env, origin, userId) }],
+        },
+      ],
+      allowed_mentions: NO_MENTIONS,
+    },
+  });
+}
+
 export async function handleInteraction(
   interaction: Interaction,
   env: Env,
@@ -160,27 +182,15 @@ export async function handleInteraction(
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
     if (id === DEEP_BUTTON) {
-      if (settings.deepView === "activity") return json({ type: ResponseType.LaunchActivity });
-      return json({
-        type: ResponseType.Message,
-        data: {
-          flags: EPHEMERAL,
-          content:
-            `Here's your Deep View: your whole sprint as a table, with filters and checkboxes. ` +
-            `The link is only for you and works for ${LINK_MINUTES} minutes, so don't share it.`,
-          components: [
-            {
-              type: 1,
-              components: [{ type: 2, style: 5, label: "Open Deep View", url: await deepLink(env, origin, userId) }],
-            },
-          ],
-          allowed_mentions: NO_MENTIONS,
-        },
-      });
+      return openDeepView(env, origin, userId);
     }
     if (id === LINK_ALL_CONTINUE) {
       if (!isAdmin(interaction)) return privateReply("Only server admins can do that.");
       later(env, ctx, interaction, false, async () => editOriginal(env, interaction, linkAllReply(await linkAll(env, notion))));
+      return json({ type: ResponseType.DeferredUpdate });
+    }
+    if (isUndo(id)) {
+      later(env, ctx, interaction, false, async () => editOriginal(env, interaction, await undoAdd(notion, id, interaction.message)));
       return json({ type: ResponseType.DeferredUpdate });
     }
     const card = parseCardId(id);
@@ -209,10 +219,15 @@ export async function handleInteraction(
       });
       return json({ type: ResponseType.DeferredUpdate });
     }
-    return privateReply("That button is from an older version. Click **View My Tasks** again.");
+    return privateReply("That button is from an older version. Click **Legacy View** again.");
   }
 
   if (interaction.type === InteractionType.ModalSubmit) {
+    if (interaction.data.custom_id === BULK_ADD_FORM) {
+      const form = formValues(interaction.data);
+      later(env, ctx, interaction, true, async () => editOriginal(env, interaction, await bulkAdd(notion, env, userId, form)));
+      return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
+    }
     const card = parseCardId(interaction.data.custom_id);
     if (card?.action !== Action.BulkSubmit) return privateReply("That form is from an older version. Try again.");
     const taskIds = checkedTasks(interaction.data);
@@ -238,13 +253,22 @@ export async function handleInteraction(
   }
 
   if (interaction.type === InteractionType.Autocomplete) {
-    const typed: string = interaction.data.options.find((o: any) => o.focused)?.value ?? "";
+    const focused = interaction.data.options.find((o: any) => o.focused);
+    const typed: string = focused?.value ?? "";
     let choices: { name: string; value: string }[] = [];
-    if (interaction.data.name === "preview_brief") {
+    if (interaction.data.name === "previewbrief") {
       choices = settings.briefs
         .filter((b) => b.name.toLowerCase().includes(typed.toLowerCase()))
         .slice(0, 25)
         .map((b) => ({ name: shorten(b.name, 80) + (b.channel ? "" : " (no channel yet)"), value: b.name }));
+      return json({ type: ResponseType.Autocomplete, data: { choices } });
+    }
+    if (interaction.data.name === "quickadd") {
+      try {
+        choices = await quickAddChoices(notion, env, interaction.member, focused?.name ?? "", typed);
+      } catch (error) {
+        console.error("Autocomplete failed", error);
+      }
       return json({ type: ResponseType.Autocomplete, data: { choices } });
     }
     try {
@@ -262,7 +286,14 @@ export async function handleInteraction(
 
   if (interaction.type === InteractionType.Command) {
     const name: string = interaction.data.name;
-    if (name === "deploy_dashboard") {
+    if (name === "deepview") return openDeepView(env, origin, userId);
+    if (name === "bulkadd") return json({ type: ResponseType.Modal, data: bulkAddForm() });
+    if (name === "quickadd") {
+      const given = Object.fromEntries((interaction.data.options ?? []).map((o: any) => [o.name, String(o.value)]));
+      later(env, ctx, interaction, true, async () => editOriginal(env, interaction, await quickAdd(notion, env, userId, given)));
+      return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
+    }
+    if (name === "deploydashboard") {
       later(env, ctx, interaction, true, async () => {
         try {
           await discord("POST", `/channels/${interaction.channel_id}/messages`, dashboardMessage(), env.DISCORD_TOKEN);
@@ -280,7 +311,7 @@ export async function handleInteraction(
       });
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
-    if (name === "link_member") {
+    if (name === "linkmember") {
       const option = (key: string) => interaction.data.options.find((o: any) => o.name === key)?.value;
       const memberId: string = option("member");
       later(env, ctx, interaction, true, async () => {
@@ -293,11 +324,11 @@ export async function handleInteraction(
       });
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
-    if (name === "link_all") {
+    if (name === "linkall") {
       later(env, ctx, interaction, true, async () => editOriginal(env, interaction, linkAllReply(await linkAll(env, notion))));
       return json({ type: ResponseType.DeferredMessage, data: { flags: EPHEMERAL } });
     }
-    if (name === "preview_brief") {
+    if (name === "previewbrief") {
       const option = (key: string) => interaction.data.options?.find((o: any) => o.name === key)?.value;
       const brief = findBrief(option("brief") ?? "");
       if (!brief) {
