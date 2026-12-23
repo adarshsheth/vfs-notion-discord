@@ -763,6 +763,8 @@ describe("Adding tasks from a command", () => {
 
   it("covers every command in the guide", () => {
     const guide = readFileSync("docs/howto.md", "utf8");
+    // Each of these headings is a tab, and the page opens on the second
+    expect(guide.match(/^## .+/gm)).toEqual(["## Initial setup", "## Regular workflow", "## Additional features", "## Automations"]);
     for (const { name } of COMMANDS) expect(guide).toContain(`| \`/${name}\` |`);
   });
 

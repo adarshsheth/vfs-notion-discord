@@ -176,7 +176,7 @@ Leads can create tasks for anyone in the Discord ID database who has a **Notion 
 - They have one of the Discord roles in `leads.roles` in [`bot.config.ts`](bot.config.ts), by name or ID.
 - **Lead** is ticked on their row of the Discord ID database.
 
-The bot checks this on every request, so removing the role or the tick takes effect straight away. [The guide](docs/howto.md#for-leads-assigning-tasks) explains the Assign tab, `/quickadd` and `/bulkadd`. Behind the scenes:
+The bot checks this on every request, so removing the role or the tick takes effect straight away. [The guide](docs/howto.md#for-leads-assign-tasks) explains the Assign tab, `/quickadd` and `/bulkadd`. Behind the scenes:
 
 - **Assigned By** records the lead. **Undo** works for 10 minutes and moves the tasks to Notion's trash.
 - People in the lead's own programs are listed first. A program comes from a person's Discord roles: the role with the program's name, or the roles in `leads.programRoles`. Someone who isn't linked to Discord is listed under the other programs, so `/linkall` improves this.
@@ -240,7 +240,7 @@ To try Deep View locally, run `npm run dev` and open `http://localhost:8787/deep
 | `src/assign.ts` | Who is a lead, and creating tasks |
 | `src/quickadd.ts` | `/quickadd` and `/bulkadd` |
 | `src/parse.ts` | Reads pasted task lists, for the page and `/bulkadd` |
-| `docs/howto.md` | The members' guide, published at `/howto/`. Update it when a command or screen changes |
+| `docs/howto.md` | The members' guide, published at `/howto/`, where each `##` heading is a tab. Update it when a command or screen changes |
 | `src/howto.ts` | `/howto` |
 | `src/linkall.ts` | `/linkall` |
 | `src/brief.ts` | Weekly briefs |

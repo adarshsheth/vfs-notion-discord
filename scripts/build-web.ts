@@ -28,19 +28,31 @@ for (const weight of [400, 500, 600]) {
 // Discord asks for these links before it verifies the app
 await cp("web/legal", "public", { recursive: true });
 // The guide /howto links to. The repo is private, so members can't read docs/howto.md on GitHub.
-const sections: string[] = [];
-const guide = (await marked.parse(await readFile("docs/howto.md", "utf8")))
-  .replace(/<h2>(.*?)<\/h2>/g, (_, title: string) => {
-    const id = title.toLowerCase().replace(/&[^;]+;/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    sections.push(`<a href="#${id}">${title}</a>`);
-    return `<h2 id="${id}">${title}</h2>`;
-  })
+// Each "## " heading becomes a tab, and the "### " headings inside it become that tab's side menu.
+const slug = (title: string) =>
+  title.toLowerCase().replace(/<[^>]+>|&[^;]+;/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const html = (await marked.parse(await readFile("docs/howto.md", "utf8")))
+  .replace(/<!--.*?-->\s*/gs, "")
   .replaceAll("<table>", '<div class="table"><table>')
   .replaceAll("</table>", "</table></div>")
   .replaceAll('src="howto/', 'src="/howto/'); // next to the guide in docs/, and in public/
+const [intro, ...parts] = html.split(/(?=<h2>)/);
+const tabs: string[] = [];
+const panels = parts.map((part) => {
+  const title = part.match(/<h2>(.*?)<\/h2>/)![1];
+  const id = slug(title);
+  const menu: string[] = [];
+  const body = part.replace(/<h2>.*?<\/h2>/, `<h2>${title}</h2>`).replace(/<h3>(.*?)<\/h3>/g, (_, heading: string) => {
+    menu.push(`<a href="#${slug(heading)}">${heading}</a>`);
+    return `<h3 id="${slug(heading)}">${heading}</h3>`;
+  });
+  tabs.push(`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="${id}">${title}</a>`);
+  return `<section role="tabpanel" id="${id}" aria-labelledby="tab-${id}"><nav aria-label="${title}">${menu.join("\n")}</nav><div>${body}</div></section>`;
+});
 const page = (await readFile("web/howto.html", "utf8"))
-  .replace("<!--NAV-->", () => sections.join("\n"))
-  .replace("<!--GUIDE-->", () => guide);
+  .replace("<!--INTRO-->", () => intro)
+  .replace("<!--TABS-->", () => tabs.join("\n"))
+  .replace("<!--PANELS-->", () => panels.join("\n"));
 await cp("docs/howto", "public/howto", { recursive: true });
 await writeFile("public/howto/index.html", page);
 console.log("Built Deep View and the guide into public/");
