@@ -3,6 +3,7 @@
 - **My tasks**, private to each person, two ways from the dashboard in Discord:
   - **Legacy View:** a card in Discord with your open tasks for the current sprint. Each task has a **Done** button, **Mark several done** opens a pop-up with a checkbox per task, and a menu changes a task to any other status.
   - **Deep View:** the full board as a web page, with a table, search, filters, sorting and checkboxes. It opens from a private link with no sign-in, or inside Discord as an Activity once Discord has verified the app. See [Deep View](#deep-view).
+- **Program view**, for leads: a **Program** tab in Deep View with everyone's tasks in their programs, as a list or a board. See [Program view](#program-view).
 - **Assigning tasks**, for leads: an **Assign** tab in Deep View, and the commands `/quickadd` and `/bulkadd`. See [Assigning tasks](#assigning-tasks).
 - **Weekly briefs:** each sub-team gets a summary of its tasks, posted to its own channel on its own schedule.
 - **Housekeeping:** every 15 minutes the bot fills in Notion's **Completed On** and **Team Member** columns, so the Deadline Health and On-Time Rate formulas work.
@@ -181,6 +182,16 @@ The bot checks this on every request, so removing the role or the tick takes eff
 - **Assigned By** records the lead. **Undo** works for 10 minutes and moves the tasks to Notion's trash.
 - People in the lead's own programs are listed first. A program comes from a person's Discord roles: the role with the program's name, or the roles in `leads.programRoles`. Someone who isn't linked to Discord is listed under the other programs, so `/linkall` improves this.
 - The Notion connection needs **Insert content** turned on.
+
+## Program view
+
+The **Program** tab in Deep View shows leads every task in their programs, and lets them change its people, deadline, status and sprint. [The guide](docs/howto.md#8-for-leads-see-your-whole-program) explains how to use it. Behind the scenes:
+
+- A lead sees the programs their Discord roles put them in, the same way the Assign tab does. If someone is an ordinary member of a second program, they can see and change that program's tasks too.
+- Roles in `leads.allPrograms` in [`bot.config.ts`](bot.config.ts) see every program, and tasks with no program.
+- A lead with no matching role sees no tasks, even if **Lead** is ticked in Notion.
+- The bot checks the task's program on every change. **Undo** works for 10 minutes.
+- **Show finished** covers the current sprint, or the last 30 days under **All sprints**.
 
 ## Commands
 

@@ -545,6 +545,27 @@ export class Notion {
     return tasks.sort((a, b) => deadlineSortKey(a) - deadlineSortKey(b) || a.name.localeCompare(b.name));
   }
 
+  /**
+   * Everyone's tasks in these programs ("any": every task, with or without a program).
+   * Unfinished ones, or with `finished`, the ones completed since that date ("any": whenever).
+   */
+  async programTasks(programs: string[] | "any", sprintIds: string[] | "any", finished?: string): Promise<Task[]> {
+    const { tasks: schema } = await this.schemas();
+    if (!sprintIds.length || !programs.length || (programs !== "any" && !schema.program)) return [];
+    const done = schema.statuses.filter((s) => s.isDone);
+    if (finished && (!done.length || (finished !== "any" && !schema.completedOn))) return [];
+    const and: Json[] = [];
+    if (programs !== "any") and.push({ or: programs.map((name) => ({ property: schema.program, select: { equals: name } })) });
+    if (sprintIds !== "any") and.push({ or: sprintIds.map((id) => ({ property: schema.sprint, relation: { contains: id } })) });
+    if (finished) {
+      and.push({ or: done.map((s) => ({ property: schema.status, status: { equals: s.name } })) });
+      if (finished !== "any") and.push({ property: schema.completedOn, date: { on_or_after: finished } });
+    } else {
+      and.push(...done.map((s) => ({ property: schema.status, status: { does_not_equal: s.name } })));
+    }
+    return (await this.query(schema.sourceId, { filter: { and } })).map((page) => parseTask(page, schema));
+  }
+
   /** The member's unfinished tasks this sprint, or null if no sprint is running. */
   async openTasks(member: RosterEntry): Promise<Task[] | null> {
     const sprintIds = await this.currentSprintIds();

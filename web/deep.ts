@@ -8,25 +8,10 @@
 import { DiscordSDK } from "@discord/embedded-app-sdk";
 import { openAssign } from "./assign.ts";
 import { el } from "./dom.ts";
+import { closeProgram, openProgram } from "./program.ts";
+import { dateText, dotFor, gauge, relativeText, sortKey, whenOf } from "./tasks.ts";
+import type { Status, Task, When } from "./tasks.ts";
 
-interface Status {
-  id: string;
-  name: string;
-  isDone: boolean;
-  color?: string;
-}
-interface Task {
-  id: string;
-  name: string;
-  url: string;
-  program: string | null;
-  status: string;
-  deadline: { value: string; hasTime: boolean } | null;
-  late: boolean;
-  daysLeft: number | null;
-  sprint: string | null;
-  current: boolean;
-}
 interface Board {
   member: { name: string };
   scope: Scope;
@@ -34,7 +19,7 @@ interface Board {
   statuses: Status[];
   doneStatusId: string | null;
   tasks: Task[] | null;
-  /** Leads also get the Assign tab */
+  /** Leads also get the Program and Assign tabs */
   isLead: boolean;
 }
 
@@ -52,9 +37,9 @@ type Scope = "current" | "all";
 const SCOPE_KEY = "deep-view-scope";
 
 const view = {
-  tab: "mine" as "mine" | "assign",
+  tab: "mine" as "mine" | "program" | "assign",
   scope: (sessionStorage.getItem(SCOPE_KEY) === "all" ? "all" : "current") as Scope,
-  when: "all" as "all" | "late" | "week" | "later" | "none",
+  when: "all" as When,
   program: "all",
   search: "",
   sort: "deadline" as "deadline" | "name" | "program" | "status",
@@ -122,64 +107,22 @@ const app = document.getElementById("app")!;
 const toastArea = document.getElementById("toast")!;
 let toastTimer = 0;
 
-function toast(message: string, kind: "ok" | "error" = "ok"): void {
-  toastArea.textContent = message;
+function toast(message: string, kind: "ok" | "error" = "ok", action?: { label: string; run: () => void }): void {
+  const hide = () => {
+    toastArea.className = "toast";
+    toastArea.replaceChildren(); // So a hidden button can't be reached with Tab
+  };
+  toastArea.replaceChildren(
+    message,
+    ...(action ? [el("button", { type: "button", onclick: () => (hide(), action.run()) }, action.label)] : []),
+  );
   toastArea.className = `toast show ${kind}`;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastArea.className = "toast"), 6000);
+  toastTimer = window.setTimeout(hide, action ? 10_000 : 6000);
 }
 
 function message(title: string, body: string, action?: HTMLElement): void {
   app.replaceChildren(el("div", { class: "message" }, el("h1", {}, title), el("p", {}, body), action));
-}
-
-// --- Dates ---------------------------------------------------------------------------
-
-function dateText(task: Task): string {
-  if (!task.deadline) return "No deadline";
-  const { value, hasTime } = task.deadline;
-  return hasTime
-    ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-    : new Date(`${value.slice(0, 10)}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-}
-
-function relativeText(task: Task): string {
-  const d = task.daysLeft;
-  if (d === null) return "";
-  if (task.late) return d < 0 ? `${-d} ${d === -1 ? "day" : "days"} late` : "Late today";
-  if (d === 0) return "Today";
-  if (d === 1) return "Tomorrow";
-  return d <= 7 ? `In ${d} days` : "";
-}
-
-type When = "all" | "late" | "week" | "later" | "none";
-function whenOf(task: Task): Exclude<When, "all"> {
-  if (!task.deadline) return "none";
-  if (task.late) return "late";
-  return task.daysLeft !== null && task.daysLeft <= 7 ? "week" : "later";
-}
-const WHEN: [Exclude<When, "all">, string, string][] = [
-  ["late", "Late", "var(--late)"],
-  ["week", "This week", "var(--soon)"],
-  ["later", "Later", "var(--later)"],
-  ["none", "No deadline", "var(--none)"],
-];
-
-function sortKey(task: Task): number {
-  if (!task.deadline) return Infinity;
-  const { value, hasTime } = task.deadline;
-  return Date.parse(hasTime ? value : `${value.slice(0, 10)}T23:59:59Z`);
-}
-
-/** Notion's status colours, as dots. */
-const DOTS: Record<string, string> = {
-  default: "#9a9ba3", gray: "#9a9ba3", brown: "#b08d74", orange: "#e59a5b", yellow: "#d9b44a",
-  green: "#5bbf8a", blue: "#6aa6f0", purple: "#a98bf0", pink: "#e58ab8", red: "#f2766b",
-};
-function dotFor(status: Status | undefined): string {
-  if (status?.color && DOTS[status.color]) return DOTS[status.color];
-  if (status?.isDone) return DOTS.green;
-  return /progress|doing|review/i.test(status?.name ?? "") ? DOTS.blue : DOTS.gray;
 }
 
 // --- Filtering and sorting ----------------------------------------------------------
@@ -271,54 +214,6 @@ function sortButton(key: SortKey, label: string): HTMLElement {
   );
 }
 
-function gauge(tasks: Task[]): HTMLElement[] {
-  const counts = Object.fromEntries(WHEN.map(([key]) => [key, tasks.filter((t) => whenOf(t) === key).length]));
-  const bar = el(
-    "div",
-    { class: `gauge${view.when !== "all" ? " focused" : ""}`, "aria-hidden": "true" },
-    ...WHEN.filter(([key]) => counts[key]).map(([key, , color]) => {
-      const part = el("span", { class: view.when === key ? "on" : "" });
-      part.style.flexGrow = String(counts[key]);
-      part.style.background = color;
-      return part;
-    }),
-  );
-  const pick = (key: When) => () => {
-    view.when = view.when === key ? "all" : key;
-    render();
-  };
-  const legend = el(
-    "ul",
-    { class: "legend", "aria-label": "Filter by deadline" },
-    el(
-      "li",
-      {},
-      el(
-        "button",
-        { class: view.when === "all" ? "on" : "", "aria-pressed": String(view.when === "all"), onclick: pick("all") },
-        el("span", { class: "label" }, "All"),
-        el("span", { class: "n" }, String(tasks.length)),
-      ),
-    ),
-    ...WHEN.filter(([key]) => counts[key]).map(([key, label, color]) => {
-      const swatch = el("i");
-      swatch.style.background = color;
-      return el(
-        "li",
-        {},
-        el(
-          "button",
-          { class: view.when === key ? "on" : "", "aria-pressed": String(view.when === key), onclick: pick(key) },
-          swatch,
-          el("span", { class: "label" }, label),
-          el("span", { class: "n" }, String(counts[key])),
-        ),
-      );
-    }),
-  );
-  return [bar, legend];
-}
-
 async function switchScope(scope: Scope): Promise<void> {
   if (!board || board.scope === scope) return;
   view.scope = scope;
@@ -334,12 +229,12 @@ async function switchScope(scope: Scope): Promise<void> {
 /** So the action bar only slides in when it first appears, not on every tick */
 let barShown = false;
 
-/** "My tasks" and "Assign", for leads only. Everyone else has just the one view. */
+/** "My tasks", "Program" and "Assign", for leads only. Everyone else has just the one view. */
 function tabs(): HTMLElement | null {
   if (!board?.isLead) return null;
   const tab = (key: typeof view.tab, label: string) =>
     el("button", { class: view.tab === key ? "on" : "", "aria-current": view.tab === key ? "page" : undefined, onclick: () => switchTab(key) }, label);
-  return el("nav", { class: "tabs", "aria-label": "Views" }, tab("mine", "My tasks"), tab("assign", "Assign"));
+  return el("nav", { class: "tabs", "aria-label": "Views" }, tab("mine", "My tasks"), tab("program", "Program"), tab("assign", "Assign"));
 }
 
 function assignHeader(): HTMLElement {
@@ -352,8 +247,9 @@ function assignHeader(): HTMLElement {
   );
 }
 
-async function switchTab(tab: typeof view.tab): Promise<void> {
+async function switchTab(tab: typeof view.tab, program?: string): Promise<void> {
   if (view.tab === tab || view.busy) return;
+  closeProgram();
   view.tab = tab;
   barShown = false;
   if (tab === "mine") {
@@ -362,8 +258,14 @@ async function switchTab(tab: typeof view.tab): Promise<void> {
     return;
   }
   try {
-    await openAssign({ root: app, header: assignHeader, api, toast });
+    if (tab === "program") {
+      await openProgram({ root: app, tabs, api, toast, openLink, assign: (name) => switchTab("assign", name) });
+    } else {
+      await openAssign({ root: app, header: assignHeader, api, toast }, program);
+    }
   } catch (error) {
+    if (view.tab !== tab) return;
+    closeProgram();
     view.tab = "mine";
     render();
     toast((error as Error).message, "error");
@@ -568,7 +470,7 @@ function render(): void {
   }
 
   barShown = !!bar;
-  app.replaceChildren(top, ...gauge(tasks), tools, list, ...(bar ? [bar] : []));
+  app.replaceChildren(top, ...gauge(tasks, view.when, (when) => ((view.when = when), render())), tools, list, ...(bar ? [bar] : []));
 }
 
 // --- Start --------------------------------------------------------------------------

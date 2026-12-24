@@ -16,7 +16,7 @@ import type { Notion, RosterEntry } from "./notion.ts";
 /** Tasks per request, to stay inside Cloudflare's 50 requests a run. The page sends more in turns. */
 export const MAX_NEW_TASKS = 15;
 const MAX_NAME = 300;
-const MAX_PEOPLE = 25;
+export const MAX_PEOPLE = 25;
 
 interface Role {
   id: string;
@@ -144,7 +144,7 @@ export async function choicesFor(notion: Notion, env: Env, member: any): Promise
   }
 }
 
-function isDate(value: string): boolean {
+export function isDate(value: string): boolean {
   const time = Date.parse(`${value}T00:00:00Z`);
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
 }

@@ -32,7 +32,7 @@ const config: BotConfig = {
 	deepView: "activity",
 
 	/**
-	 * Who can create tasks for other people, in Deep View's Assign tab. Anyone with one
+	 * Who can create tasks for other people, and see a whole program's tasks, in Deep View. Anyone with one
 	 * of these Discord roles can, and so can anyone with "Lead" ticked in the Notion
 	 * Discord ID database.
 	 *   roles         Role names (capitalisation doesn't matter) or role IDs. An ID keeps
@@ -41,12 +41,15 @@ const config: BotConfig = {
 	 *   programRoles  Which roles put someone in a program. The Assign tab lists people
 	 *                 and programs that match the lead's own first. A program you leave
 	 *                 out uses the role with the same name, so "Uplift" uses "uplift".
+	 *                 It also decides which programs' tasks a lead sees in the Program tab.
+	 *   allPrograms   Leads with one of these roles see every program in the Program tab.
 	 */
 	leads: {
 		roles: ["Program Lead", "Leadership"],
 		programRoles: {
 			Business: ["Business Lead", "Business Partner"],
 		},
+		allPrograms: ["Leadership"],
 	},
 
 	/**

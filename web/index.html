@@ -159,6 +159,85 @@
       .tabs button:hover { color: var(--ink); }
       .tabs button.on { color: var(--ink); font-weight: 500; border-color: var(--accent); }
 
+      /* Program: everyone's tasks, for leads */
+      .n { color: var(--faint); }
+      .switcher { margin-top: 20px; }
+      .switcher button { display: inline-flex; gap: 7px; border-color: var(--line); }
+      .switcher button.on { background: var(--accent-tint); border-color: var(--accent); }
+      .switcher button.on .n { color: var(--quiet); }
+      .actions .primary { padding: 7px 14px; }
+      .program-tools { flex-wrap: wrap; }
+      .program-tools .scope { margin-left: auto; }
+      .filter { max-width: 200px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; }
+      .check { display: inline-flex; align-items: center; gap: 8px; color: var(--quiet); cursor: pointer; }
+      .check:hover { color: var(--ink); }
+      .program-list .row { grid-template-columns: 22px minmax(0, 1fr) 190px 130px 172px; }
+      .open-task { border: none; background: none; padding: 0; text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+      .open-task:hover { color: var(--accent); }
+      .small { display: block; color: var(--quiet); font-size: 12.5px; line-height: 1.4; }
+      .finished .open-task { color: var(--quiet); text-decoration: line-through; text-decoration-color: var(--faint); }
+      .row.open, .card.open { box-shadow: inset 3px 0 0 var(--accent); }
+      .who-cell { border: 1px solid transparent; background: none; border-radius: 7px; padding: 3px 8px; margin-left: -8px; text-align: left; justify-self: start; font-size: 13.5px; line-height: 1.35; }
+      .who-cell:hover { border-color: var(--line); }
+      .who-cell.nobody { color: var(--soon); }
+      .bunch { display: grid; grid-template-columns: 22px minmax(0, 1fr) 172px; gap: 18px; align-items: center; padding: 10px 20px; background: var(--canvas); border-top: 1px solid var(--line); }
+      .head + .bunch { border-top: none; }
+      .bunch + .row { border-top: 1px solid var(--line); }
+      .fold { display: flex; align-items: baseline; gap: 10px; border: none; background: none; padding: 0; text-align: left; }
+      .fold::before { content: ""; align-self: center; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+      .fold.shut::before { transform: rotate(-45deg); margin-top: 0; }
+      .fold .title { font-weight: 600; }
+      .fold .n, .fold .late-count { font-size: 13px; }
+      .fold .n { color: var(--quiet); }
+      .fold .n, .fold .late-count { flex: none; }
+      .late-count { color: var(--late); }
+      .swatch { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 3px; }
+      .load { display: flex; gap: 2px; height: 6px; }
+      .load i { min-width: 4px; border-radius: 3px; }
+      .free { margin: 14px 4px 0; color: var(--quiet); }
+      .free summary { cursor: pointer; }
+      .free p { margin: 6px 0 0; }
+
+      /* Its board: a column per status, with cards to drag */
+      .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(236px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+      .column { display: flex; flex-direction: column; gap: 8px; min-height: 260px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
+      .column.over { border-color: var(--accent); background: var(--accent-tint); }
+      .column h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 4px 4px; font-size: 14.5px; font-weight: 600; }
+      .column h2 .n { font-weight: 400; }
+      .card { display: flex; flex-direction: column; gap: 5px; padding: 11px 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; cursor: grab; }
+      .card:hover { border-color: var(--faint); }
+      .card.dragging { opacity: 0.4; }
+      .card .meta { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin-top: 3px; }
+      .card .due { text-align: right; flex: none; }
+      .drop-hint { margin: auto; padding: 12px; color: var(--faint); text-align: center; font-size: 13px; }
+
+      /* One task's details, beside the list */
+      .panel {
+        position: fixed; z-index: 10; top: 0; right: 0; bottom: 0; width: 380px; overflow-y: auto; padding: 24px 22px;
+        background: var(--raised); border-left: 1px solid var(--line); box-shadow: var(--shadow); animation: slide 0.16s ease-out;
+      }
+      @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
+      .panel-top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+      .panel h2 { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+      .close { flex: none; border: none; background: none; color: var(--quiet); font-size: 24px; line-height: 1; padding: 0 6px 4px; }
+      .close:hover { color: var(--ink); }
+      .field { margin-top: 20px; }
+      .field-label { display: block; margin-bottom: 6px; color: var(--quiet); font-size: 13px; }
+      .field > select, .field > input, .field .people { width: 100%; min-height: 38px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 0 10px; }
+      .field .people { padding: 4px 6px; }
+      .field .small { margin-top: 6px; }
+      .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .quick button { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 3px 11px; font-size: 13px; color: var(--quiet); }
+      .quick button:hover { color: var(--ink); border-color: var(--faint); }
+      .panel-actions { display: flex; gap: 10px; margin-top: 28px; }
+      .panel-actions > * { flex: 1; text-align: center; text-decoration: none; }
+
+      .bar.wide { width: min(860px, calc(100% - 24px)); }
+      .bar.wide select { max-width: 132px; }
+      .bulk-date { display: inline-flex; align-items: center; gap: 7px; color: var(--quiet); }
+      .bulk-date input { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 8px; }
+      @media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
+
       /* Assign: the settings every task starts with, then a sheet to type into */
       .plain { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 14px; color: var(--ink); }
       .plain:hover { border-color: var(--faint); }
@@ -226,7 +305,8 @@
         padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--canvas); font-weight: 500;
         opacity: 0; pointer-events: none; transition: opacity 0.2s;
       }
-      .toast.show { opacity: 1; }
+      .toast.show { opacity: 1; z-index: 11; }
+      .toast button { margin-left: 14px; padding: 0; border: none; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; pointer-events: auto; }
       .toast.error { background: var(--late); color: #fff; }
 
       /* Phones: one task per block, name first, nothing cut off, nothing oversized */
@@ -272,7 +352,30 @@
         .bar .done { padding: 7px 12px; font-size: 13.5px; }
         .toast { bottom: 76px; }
         .tabs { margin-bottom: 12px; }
+        .switcher { margin-top: 14px; }
+        .actions { gap: 6px; }
+        .actions .primary { padding: 6px 10px; font-size: 13.5px; }
+        .bunch .tick { grid-row: auto; padding-top: 0; }
+        .program-tools { flex-direction: row; align-items: center; }
+        .program-tools .search { flex: 1 1 100%; }
+        .filter { flex: 1 1 130px; min-width: 0; max-width: none; padding: 6px 8px; font-size: 13.5px; }
+        .check { font-size: 13.5px; }
+        .program-list .row { grid-template-columns: 20px minmax(0, 1fr); }
+        .program-list .head { grid-template-columns: 20px minmax(0, 1fr) auto; }
+        .who-head { display: none; }
+        .who-cell { font-size: 12.5px; padding: 1px 8px; }
+        .bunch { grid-template-columns: 20px minmax(0, 1fr) 64px; gap: 12px; padding: 9px 14px; }
+        .columns { grid-auto-columns: 78%; margin: 0 -12px; padding: 0 12px 10px; scroll-snap-type: x proximity; scroll-padding: 12px; }
+        .column { scroll-snap-align: start; }
+        .bar.wide { flex-wrap: wrap; }
+        .bar.wide .picked { flex: 1 1 40%; }
+        .bar.wide select, .bulk-date { flex: 1 1 40%; max-width: none; }
+        .bulk-date input { flex: 1; min-width: 0; }
+        .panel { top: auto; left: 0; width: auto; max-height: 88vh; min-height: 480px; padding: 18px 16px 22px; border-left: none; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; animation-name: rise-sheet; }
+        .field > select, .field > input, .field .people input { font-size: 16px; }
+        .field { margin-top: 15px; }
       }
+      @keyframes rise-sheet { from { transform: translateY(24px); opacity: 0; } }
 
       /* Assign on narrow screens: a small form per task */
       @media (max-width: 860px) {

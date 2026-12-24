@@ -48,6 +48,8 @@ export interface Leads {
   roles: string[];
   /** Discord roles, by name or ID, that put someone in a program. Default: the role with the program's name. */
   programRoles?: Record<string, string[]>;
+  /** Discord roles, by name or ID, that see every program in Deep View's Program tab. Must also be able to lead. */
+  allPrograms?: string[];
 }
 
 export const DEEP_VIEW_MODES = ["link", "activity"] as const;
@@ -94,7 +96,7 @@ export function configProblems(config: BotConfig): string[] {
     problems.push(`deepView should be "link" or "activity", not "${config.deepView}".`);
   }
   const roleLists: [string, unknown][] = config.leads
-    ? [["roles", config.leads.roles], ...Object.entries(config.leads.programRoles ?? {}).map(([p, r]): [string, unknown] => [`programRoles.${p}`, r])]
+    ? [["roles", config.leads.roles], ["allPrograms", config.leads.allPrograms ?? []], ...Object.entries(config.leads.programRoles ?? {}).map(([p, r]): [string, unknown] => [`programRoles.${p}`, r])]
     : [];
   for (const [key, roles] of roleLists) {
     if (!Array.isArray(roles) || roles.some((r) => typeof r !== "string" || !r.trim())) {

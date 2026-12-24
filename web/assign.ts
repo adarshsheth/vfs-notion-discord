@@ -1,7 +1,8 @@
 /** The Assign tab, where leads create tasks. Nothing is saved to Notion until they press Create. */
 
 import { el } from "./dom.ts";
-import { matchPeople, parseList } from "../src/parse.ts";
+import { peoplePicker } from "./people.ts";
+import { parseList } from "../src/parse.ts";
 import type { ParsedLine, Person } from "../src/parse.ts";
 
 interface Options {
@@ -53,13 +54,15 @@ let deps: Deps;
 let bar: HTMLElement | undefined;
 let sheet: HTMLElement | undefined;
 
-export async function openAssign(given: Deps): Promise<void> {
+/** With a program, new tasks start in it, unless there's already a list half written. */
+export async function openAssign(given: Deps, program?: string): Promise<void> {
   deps = given;
   if (!options) {
     deps.root.replaceChildren(deps.header(), el("p", { class: "empty" }, "Loading people and programs…"));
     options = await deps.api<Options>("assign");
   }
   draft ??= savedDraft() ?? freshDraft();
+  if (program && !filled().length) draft.program = program;
   tidyDraft();
   render();
 }
@@ -153,141 +156,6 @@ function dateInput(value: string, label: string, onChange: (value: string) => vo
   return input;
 }
 
-let pickerCount = 0;
-
-/** Type a name, choose from the list: the lead's own program first, then everyone else. */
-function peoplePicker(row: Row, onCount: () => void): HTMLElement {
-  const listId = `people-${pickerCount++}`;
-  const input = el("input", {
-    type: "text",
-    role: "combobox",
-    "aria-label": "Assign to",
-    "aria-expanded": "false",
-    "aria-controls": listId,
-    "aria-autocomplete": "list",
-    autocomplete: "off",
-    disabled: busy,
-  });
-  const menu = el("div", { class: "menu", id: listId, role: "listbox", hidden: true });
-  const box = el("div", { class: "people" }, input, menu);
-  let shown: Person[] = [];
-  let active = 0;
-
-  const chips = () => {
-    box.querySelectorAll(".chip").forEach((chip) => chip.remove());
-    for (const id of row.people) {
-      const name = options!.people.find((p) => p.id === id)!.name;
-      const remove = el("button", { type: "button", "aria-label": `Remove ${name}`, disabled: busy, onclick: () => take(id) }, "×");
-      input.before(el("span", { class: "chip" }, name, remove));
-    }
-    input.placeholder = row.people.length ? "" : "Add people";
-  };
-  const update = () => {
-    chips();
-    onCount();
-    changed();
-  };
-  const take = (id: string) => {
-    row.people = row.people.filter((p) => p !== id);
-    update();
-    input.focus();
-  };
-  const add = (person: Person) => {
-    row.people.push(person.id);
-    input.value = "";
-    update();
-    close(); // It would cover the rows below. Typing or clicking opens it again.
-  };
-  const close = () => {
-    menu.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  };
-  const highlight = () => {
-    menu.querySelectorAll<HTMLElement>("[role=option]").forEach((node, i) => {
-      node.setAttribute("aria-selected", String(i === active));
-      if (i !== active) return;
-      input.setAttribute("aria-activedescendant", node.id);
-      // Scroll the menu only, never the page
-      if (node.offsetTop < menu.scrollTop + 28) menu.scrollTop = node.offsetTop - 28;
-      else if (node.offsetTop + node.offsetHeight > menu.scrollTop + menu.clientHeight) {
-        menu.scrollTop = node.offsetTop + node.offsetHeight - menu.clientHeight;
-      }
-    });
-  };
-  const open = () => {
-    const found = matchPeople(input.value, options!.people.filter((p) => !row.people.includes(p.id)));
-    const mine = found.filter((p) => p.mine);
-    const others = found.filter((p) => !p.mine);
-    shown = [...mine, ...others];
-    active = 0;
-    const group = (title: string, people: Person[], from: number) =>
-      people.length
-        ? el(
-            "div",
-            { role: "group", "aria-label": title },
-            el("div", { class: "group" }, title),
-            ...people.map((person, i) =>
-              el(
-                "div",
-                {
-                  role: "option",
-                  id: `${listId}-${from + i}`,
-                  // Before the input loses focus and the menu closes
-                  onmousedown: (event: MouseEvent) => {
-                    event.preventDefault();
-                    add(person);
-                  },
-                },
-                el("span", {}, person.name),
-                person.programs.length ? el("span", { class: "of" }, person.programs.join(", ")) : null,
-              ),
-            ),
-          )
-        : null;
-    const anyMine = options!.people.some((p) => p.mine);
-    const parts = [
-      group("Your programs", mine, 0),
-      group(anyMine ? "Other programs" : "Everyone", others, mine.length),
-    ].filter((part): part is HTMLDivElement => !!part);
-    menu.replaceChildren(...(parts.length ? parts : [el("div", { class: "group" }, "No one matches that name")]));
-    menu.hidden = false;
-    menu.scrollTop = 0;
-    input.setAttribute("aria-expanded", "true");
-    highlight();
-  };
-
-  input.addEventListener("focus", open);
-  input.addEventListener("click", open);
-  input.addEventListener("input", open);
-  input.addEventListener("blur", close);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (menu.hidden) return open();
-      if (shown.length) active = (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
-      highlight();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (!menu.hidden && shown[active]) add(shown[active]);
-    } else if (event.key === "Tab" && input.value.trim() && shown[active]) {
-      add(shown[active]);
-      close();
-    } else if (event.key === "Escape") {
-      close();
-    } else if (event.key === "Backspace" && !input.value && row.people.length) {
-      take(row.people.at(-1)!);
-    }
-  });
-  box.addEventListener("mousedown", (event) => {
-    if (event.target !== box) return;
-    event.preventDefault();
-    input.focus();
-  });
-  chips();
-  return box;
-}
-
 // --- Rows ----------------------------------------------------------------------------
 
 function focusName(index: number): void {
@@ -364,13 +232,22 @@ function drawRow(row: Row): HTMLElement {
     changed();
   });
   const showShare = () => (share.hidden = row.people.length < 2);
-  const people = peoplePicker(row, () => {
-    showShare();
-    clearNote();
-    if (row === draft!.rows.at(-1) && !isEmpty(row)) {
-      draft!.rows.push(emptyRow());
-      sheet!.append(drawRow(draft!.rows.at(-1)!));
-    }
+  const people = peoplePicker({
+    people: options!.people,
+    ids: row.people,
+    disabled: busy,
+    mineLabel: "Your programs",
+    othersLabel: "Other programs",
+    onChange: (ids) => {
+      row.people = ids;
+      showShare();
+      clearNote();
+      if (row === draft!.rows.at(-1) && !isEmpty(row)) {
+        draft!.rows.push(emptyRow());
+        sheet!.append(drawRow(draft!.rows.at(-1)!));
+      }
+      changed();
+    },
   });
   showShare();
 

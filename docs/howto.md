@@ -116,7 +116,7 @@ Press **All sprints** to see unfinished tasks from other sprints, or from no spr
 
 ### 7. FOR LEADS: assign tasks
 
-Leads also have an **Assign** tab in Deep View. You can assign to anyone listed in Notion who has a Notion account, in any program.
+Leads also have **Program** and **Assign** tabs in Deep View. Use **Assign** to create tasks. You can assign to anyone listed in Notion who has a Notion account, in any program.
 
 ![The Assign tab, with four tasks being filled in and a Create button](howto/assign.png)
 
@@ -146,6 +146,31 @@ Run CFD on fuselage #VFD
 | A date at the end | The deadline: `today`, `tomorrow`, `fri`, `jan 8`, `1/8` or `2027-01-08` |
 
 If a name could mean two people, the bot marks that row so you can pick the right one.
+
+### 8. FOR LEADS: see your whole program
+
+The **Program** tab in Deep View shows everyone's tasks, not just yours.
+
+![The Program tab, with tasks grouped by person and a bar showing how much each person has](howto/program.png)
+
+If you're in several programs, switch between them with the buttons at the top, or see them all at once.
+
+| To do this | Do this |
+|---|---|
+| See who's overloaded | Look at the bar beside each name. Longer means more tasks, and red means late |
+| See who's free | Open **people with nothing open** under the list |
+| Find tasks nobody has | Look under **Not assigned**, at the top of the list |
+| Change one task | Click its name, then change its people, deadline, status or sprint |
+| Change several | Tick them, then use the bar at the bottom |
+| Move tasks by dragging | Switch to **Board** and drag a card to another status |
+| Look at it another way | Group by status, deadline or program, or show one person |
+| See what got done | Tick **Show finished** |
+
+> [!NOTE]
+> **Changes save to Notion straight away.** Press **Undo** in the message that pops up to put it back.
+
+> [!CAUTION]
+> **Your program is missing?** Programs come from your Discord roles. Ask an officer to add the right one.
 
 ## Additional features
 

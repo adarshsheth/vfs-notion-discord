@@ -454,8 +454,8 @@ async function check(s: Settings): Promise<void> {
 /** The lead roles in bot.config.ts exist in Discord, and the optional Notion columns are there. */
 async function checkLeads(env: Env, schemas: Schemas): Promise<void> {
   const roles: { id: string; name: string }[] = await discord("GET", `/guilds/${env.DISCORD_GUILD_ID}/roles`, undefined, env.DISCORD_TOKEN);
-  const { roles: wanted = [], programRoles = {} } = settings.leads ?? {};
-  const missing = [...wanted, ...Object.values(programRoles).flat()].filter((w) => !roles.some((role) => roleMatches(role, [w])));
+  const { roles: wanted = [], programRoles = {}, allPrograms = [] } = settings.leads ?? {};
+  const missing = [...wanted, ...Object.values(programRoles).flat(), ...allPrograms].filter((w) => !roles.some((role) => roleMatches(role, [w])));
   if (missing.length) console.log(`  ⚠️  leads in bot.config.ts names Discord roles that don't exist: ${missing.join(", ")}`);
   else console.log(`  ✅ Leads: ${wanted.length ? `anyone with the role ${wanted.join(" or ")}` : "no Discord roles set"}`);
   const strangers = Object.keys(programRoles).filter((p) => !schemas.tasks.programOptions.includes(p));

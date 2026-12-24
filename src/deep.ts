@@ -14,6 +14,7 @@ import { errorMessage, notionFor } from "./interactions.ts";
 import { daysUntil, isLate, taskUrl } from "./notion.ts";
 import type { Notion, RosterEntry, StatusOption, Task } from "./notion.ts";
 import { addDays } from "./brief.ts";
+import { editTasks, MAX_EDITS, programBoard } from "./program.ts";
 import { assignOptions, createTasks, leadStatus, MAX_NEW_TASKS } from "./assign.ts";
 
 export const DEEP_PATH = "/deep/";
@@ -166,7 +167,7 @@ export function boardTask(task: Task, now: Date, timezone: string, _today?: stri
   };
 }
 
-function doneStatus(statuses: StatusOption[]): StatusOption | undefined {
+export function doneStatus(statuses: StatusOption[]): StatusOption | undefined {
   return statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
 }
 
@@ -244,6 +245,39 @@ export async function handleDeepApi(request: Request, env: Env, route: string): 
       const scope: Scope = new URL(request.url).searchParams.get("scope") === "all" ? "all" : "current";
       const [data, lead] = await Promise.all([board(notion, entry, scope), leadStatus(env, entry)]);
       return reply({ ...data, isLead: lead.isLead });
+    }
+
+    if (["program", "edit", "restore"].includes(route)) {
+      const lead = await leadStatus(env, entry);
+      if (!lead.isLead) return reply({ error: "Only leads can see a program's tasks." }, 403);
+      if (route === "program" && request.method === "GET") {
+        const query = new URL(request.url).searchParams;
+        return reply(await programBoard(notion, env, lead, query.get("scope") === "all" ? "all" : "current", query.get("finished") === "1"));
+      }
+      const body = (await request.json().catch(() => ({}))) as { taskIds?: unknown; change?: unknown; undo?: unknown };
+      if (route === "edit" && request.method === "POST") {
+        const ids = [...new Set(Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === "string") : [])];
+        if (!ids.length) return reply({ error: "Pick a task to change." }, 400);
+        if (ids.length > MAX_EDITS) return reply({ error: `Send at most ${MAX_EDITS} tasks at a time.` }, 400);
+        const { changed, problems, before } = await editTasks(notion, lead, ids, body.change);
+        // Signed, so undo can only put back what this lead just changed
+        const undo = before.length ? await sign(env, "restore", { u: discordId, b: before, e: Date.now() + UNDO_MINUTES * 60_000 }) : null;
+        return reply({ changed, problems, undo });
+      }
+      if (route === "restore" && request.method === "POST") {
+        const made = typeof body.undo === "string" ? await unsign(env, "restore", body.undo, Date.now()) : undefined;
+        if (made?.u !== discordId) return reply({ error: "It's too late to undo that. Change it back by hand." }, 400);
+        let failed = 0;
+        for (const [id, properties] of made.b) {
+          try {
+            await notion.updatePage(id, properties);
+          } catch (error) {
+            console.error("Couldn't undo a change", error);
+            failed++;
+          }
+        }
+        return reply({ restored: made.b.length - failed, failed });
+      }
     }
 
     if (["assign", "create", "undo"].includes(route)) {

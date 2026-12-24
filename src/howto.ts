@@ -56,11 +56,12 @@ export function howtoCard(origin: string, isAdmin: boolean) {
         type: 17,
         components: [
           section(
-            "### For leads: assign tasks\n" +
-              "- **Assign** tab in `/deepview`: best for several tasks\n" +
+            "### For leads\n" +
+              "- **Program** tab in `/deepview`: everyone's tasks in your programs\n" +
+              "- **Assign** tab: create several tasks\n" +
               "- `/quickadd`: one task\n" +
               "- `/bulkadd`: up to 15, one per line, like `Order supplies @alex #uplift fri`\n" +
-              "-# You can undo any of these for 10 minutes.",
+              "-# You can undo changes and new tasks for 10 minutes.",
             "How to assign",
             "#7-for-leads-assign-tasks",
           ),

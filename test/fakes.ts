@@ -29,6 +29,7 @@ export function taskPage(
 ) {
   return {
     id,
+    parent: { type: "data_source_id", data_source_id: "tasks" },
     properties: {
       Name: { type: "title", title: text(name) },
       Status: { type: "status", status: { name: options.status ?? "To Do" } },
@@ -133,6 +134,7 @@ export class FakeNotion {
     if (filter.relation?.is_empty) return prop.relation.length === 0;
     if (filter.status?.does_not_equal) return prop.status.name !== filter.status.does_not_equal;
     if (filter.status?.equals) return prop.status.name === filter.status.equals;
+    if (filter.select?.equals) return prop.select?.name === filter.select.equals;
     if (filter.date?.is_empty) return !prop.date;
     if (filter.date?.is_not_empty) return !!prop.date;
     if (filter.date?.on_or_after) return !!prop.date && prop.date.start >= filter.date.on_or_after;

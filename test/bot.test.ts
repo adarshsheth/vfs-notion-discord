@@ -679,6 +679,99 @@ describe("Deep View", () => {
     expect(trashed).toEqual(json.created.map((c: any) => `pages/${c.id}`));
   });
 
+  describe("the Program tab", () => {
+    const [LEADERSHIP, UPLIFT, A3M] = ["100", "101", "102"];
+    const as = (...roles: string[]) => (guildMembers = [{ user: { id: "42" }, roles }]);
+    let link: string;
+    beforeEach(async () => {
+      link = `Link ${await makeLinkToken(env, "42")}`;
+      fake.rows.tasks = [
+        taskPage("t-mine", "Mine"),
+        taskPage("t-alex", "Alex's", { assignee: "u2", deadline: "2020-01-01" }),
+        taskPage("t-a3m", "Other program", { assignee: "u9", program: "A3M" }),
+        taskPage("t-done", "Finished", { status: "Done", completedOn: "2026-01-01" }),
+      ];
+    });
+    const ids = (json: any) => json.tasks.map((t: any) => t.id);
+
+    it("shows a lead everyone's tasks, in their own programs only", async () => {
+      expect((await call("program", link)).status).toBe(403);
+      expect((await call("edit", link, { taskIds: ["t-mine"], change: { statusId: "s2" } })).status).toBe(403);
+      expect((await call("restore", link, { undo: "x" })).status).toBe(403);
+
+      // Ticked as Lead in Notion, with one program from Discord
+      fake.rows.roster[0].properties.Lead = { type: "checkbox", checkbox: true };
+      as(UPLIFT);
+      const { json } = await call("program", link);
+      expect(json).toMatchObject({ programs: ["Uplift"], all: false, sprint: "Sprint 4" });
+      expect(ids(json)).toEqual(["t-mine", "t-alex"]);
+      expect(json.tasks[1]).toMatchObject({ people: [{ id: "r2", name: "Alex" }], late: true, done: false, sprint: "Sprint 4" });
+      expect(ids((await call("program?finished=1", link)).json)).toEqual(["t-mine", "t-alex", "t-done"]);
+      expect(ids((await call("program?finished=1&scope=all", link)).json)).toEqual(["t-mine", "t-alex"]); // finished too long ago
+
+      as(UPLIFT, A3M);
+      expect(ids((await call("program", link)).json)).toEqual(["t-mine", "t-alex", "t-a3m"]);
+      as(); // No program at all
+      expect((await call("program", link)).json).toMatchObject({ programs: [], tasks: [] });
+    });
+
+    it("shows every program, and tasks with none, to the roles that see everything", async () => {
+      as(LEADERSHIP);
+      const none = taskPage("t-none", "No program", { assignee: "u9" });
+      (none.properties.Program as any).select = null;
+      fake.rows.tasks.push(none);
+      const { json } = await call("program", link);
+      expect(json).toMatchObject({ programs: ["Uplift", "A3M"], all: true });
+      expect(ids(json)).toEqual(["t-mine", "t-alex", "t-a3m", "t-none"]);
+      expect(json.tasks[2].people).toEqual([{ id: null, name: "Unknown person" }]);
+    });
+
+    it("changes other people's tasks, but not another program's, and undoes it", async () => {
+      fake.rows.roster[0].properties.Lead = { type: "checkbox", checkbox: true };
+      as(UPLIFT);
+      const { json } = await call("edit", link, { taskIds: ["t-alex", "t-a3m"], change: { statusId: "s3", deadline: "2030-01-08", people: ["r1"], sprintId: null } });
+      expect(json.changed).toEqual(["t-alex"]);
+      expect(json.problems).toEqual(['"Other program" isn\'t in one of your programs.']);
+      expect(fake.updates()).toEqual([
+        ["pages/t-alex", {
+          Status: { status: { id: "s3" } },
+          "Completed On": { date: { start: expect.any(String) } },
+          Deadline: { date: { start: "2030-01-08" } },
+          Sprint: { relation: [] },
+          Assignee: { people: [{ id: "u1" }] },
+          "Team Member": { relation: [{ id: "r1" }] },
+        }],
+      ]);
+      fake.requests = [];
+      expect((await call("restore", link, { undo: link.slice(5) })).status).toBe(400);
+      expect((await call("restore", link, { undo: json.undo })).json).toEqual({ restored: 1, failed: 0 });
+      expect(fake.updates()).toEqual([
+        ["pages/t-alex", {
+          Status: { status: { id: "s1" } },
+          "Completed On": { date: null },
+          Deadline: { date: { start: "2020-01-01" } },
+          Sprint: { relation: [{ id: "sprint-now" }] },
+          Assignee: { people: [{ id: "u2" }] },
+          "Team Member": { relation: [] },
+        }],
+      ]);
+    });
+
+    it("refuses changes that make no sense, and pages that aren't tasks", async () => {
+      as(LEADERSHIP);
+      for (const change of [{}, { statusId: "s9" }, { deadline: "2026-02-31" }, { sprintId: "old" }, { people: ["r9"] }]) {
+        expect((await call("edit", link, { taskIds: ["t-mine"], change })).status).toBe(400);
+      }
+      expect((await call("edit", link, { taskIds: Array.from({ length: 16 }, (_, i) => `t${i}`), change: { statusId: "s2" } })).status).toBe(400);
+      fake.rows.tasks.push({ ...taskPage("elsewhere", "Private"), parent: { data_source_id: "roster" } } as any);
+      expect((await call("edit", link, { taskIds: ["elsewhere"], change: { statusId: "s2" } })).json.changed).toEqual([]);
+      expect(fake.updates()).toEqual([]);
+      // Someone outside the Discord ID database stays on the task
+      await call("edit", link, { taskIds: ["t-a3m"], change: { people: ["r2"] } });
+      expect(fake.updates()[0][1].Assignee).toEqual({ people: [{ id: "u9" }, { id: "u2" }] });
+    });
+  });
+
   it("checks the leads setting", () => {
     expect(configProblems(settings)).toEqual([]);
     expect(configProblems({ ...settings, leads: { roles: "Leadership" as any } }).join()).toMatch(/leads\.roles/);
