@@ -11,6 +11,7 @@ import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
 import { DiscordError, discord } from "./discord.ts";
 import { NotionError } from "./notion.ts";
+import { boardFor } from "./notion.ts";
 import type { Notion, RosterEntry } from "./notion.ts";
 
 /** Tasks per request, to stay inside Cloudflare's 50 requests a run. The page sends more in turns. */
@@ -81,18 +82,19 @@ async function rolesByMember(env: Env): Promise<Map<string, Role[]>> {
 
 /** What's the same for every lead: people with their programs, and the choices from Notion. */
 async function loadBase(notion: Notion, env: Env) {
-  const [schemas, roster, sprints, current, memberRoles] = await Promise.all([
+  const [schemas, roster, sprints, memberRoles] = await Promise.all([
     notion.schemas(),
     notion.roster(),
     notion.allSprints(),
-    notion.currentSprints(),
     rolesByMember(env),
   ]);
-  const programs = schemas.tasks.programOptions;
-  const currentIds = new Set(current.map((s) => s.id));
+  const { programs } = schemas;
   return {
-    programs,
-    sprints: sprints.map((s) => ({ ...s, current: currentIds.has(s.id) })),
+    programs: programs.map((name) => {
+      const board = boardFor(schemas, name);
+      return { name, board: board.key, teams: board.program ? board.tasks.teamOptions : [], subteams: board.tasks.subteamOptions, owner: board.tasks.assignee };
+    }),
+    sprints,
     leadIds: new Set(roster.filter((entry) => entry.lead && entry.discordId).map((entry) => entry.discordId)),
     people: roster
       .filter((entry) => entry.notionUserIds.length)
@@ -108,10 +110,18 @@ async function loadBase(notion: Notion, env: Env) {
 
 export type AssignOptions = Awaited<ReturnType<typeof assignOptions>>;
 
+/** What can be chosen as a program: each one, and each team in it as "VFD/SUAS". */
+export function programChoices(programs: { name: string; teams: string[] }[]): string[] {
+  return programs.flatMap((p) => [p.name, ...p.teams.map((team) => `${p.name}/${team}`)]);
+}
+
+/** Every program's subteams, once each. */
+export const subteamChoices = (programs: { subteams: string[] }[]): string[] => [...new Set(programs.flatMap((p) => p.subteams))];
+
 function forLead(base: Awaited<ReturnType<typeof loadBase>>, roles: Role[]) {
-  const mine = programsOf(roles, base.programs, settings.leads?.programRoles);
+  const mine = programsOf(roles, base.programs.map((p) => p.name), settings.leads?.programRoles);
   return {
-    programs: base.programs.map((name) => ({ name, mine: mine.includes(name) })),
+    programs: base.programs.map((p) => ({ ...p, mine: mine.includes(p.name) })),
     sprints: base.sprints,
     people: base.people.map((person) => ({ ...person, mine: person.programs.some((p) => mine.includes(p)) })),
     today: base.today,
@@ -155,7 +165,7 @@ export interface CreateResult {
   problems: { index: number; error: string }[];
 }
 
-/** Create tasks. Each succeeds or fails by itself, so the page can keep just the ones that failed. */
+/** Create tasks. The first of a task's people is responsible for it, and the rest help. Each succeeds or fails by itself, so the page can keep just the ones that failed. */
 export async function createTasks(notion: Notion, lead: RosterEntry, input: unknown): Promise<CreateResult> {
   if (!Array.isArray(input) || !input.length) throw new UserError("Add at least one task.");
   if (input.length > MAX_NEW_TASKS) throw new UserError(`Send at most ${MAX_NEW_TASKS} tasks at a time.`);
@@ -169,31 +179,42 @@ export async function createTasks(notion: Notion, lead: RosterEntry, input: unkn
       const name = typeof task.name === "string" ? task.name.replace(/\s+/g, " ").trim() : "";
       if (!name) throw new UserError("Give the task a name.");
       if (name.length > MAX_NAME) throw new UserError(`Keep the name under ${MAX_NAME} characters.`);
-      const program = task.program || undefined;
-      if (program !== undefined && !schemas.tasks.programOptions.includes(program as string)) {
-        throw new UserError(`"${program}" isn't a program in Notion.`);
+      const choice = typeof task.program === "string" ? task.program : "";
+      const program = schemas.programs.find((p) => choice === p || choice.startsWith(`${p}/`));
+      const board = boardFor(schemas, program);
+      const team = program && choice.length > program.length ? choice.slice(program.length + 1) : undefined;
+      if (choice && (!program || (team !== undefined && !board.tasks.teamOptions.includes(team)))) {
+        throw new UserError(`"${choice}" isn't a program in Notion.`);
+      }
+      const subteam = typeof task.subteam === "string" && task.subteam ? task.subteam : undefined;
+      if (subteam && !board.tasks.subteamOptions.includes(subteam)) {
+        throw new UserError(`"${subteam}" isn't one of ${program ?? "the main database"}'s subteams.`);
       }
       const deadline = task.deadline || undefined;
       if (deadline !== undefined && !(typeof deadline === "string" && isDate(deadline))) {
         throw new UserError("That deadline isn't a real date.");
       }
       const sprintId = task.sprintId || undefined;
-      if (sprintId !== undefined && !sprints.some((s) => s.id === sprintId)) {
-        throw new UserError("That sprint isn't in Notion any more. Pick another.");
+      const sprint = sprints.find((s) => s.id === sprintId);
+      if (sprintId !== undefined && !sprint) throw new UserError("That sprint isn't in Notion any more. Pick another.");
+      if (sprint && sprint.board !== board.key) {
+        throw new UserError(`"${sprint.name}" isn't one of ${program ?? "the main database"}'s sprints. Pick another.`);
       }
       const ids = [...new Set(Array.isArray(task.people) ? task.people : [])];
       if (ids.length > MAX_PEOPLE) throw new UserError(`Share a task between at most ${MAX_PEOPLE} people.`);
-      const assignees = ids.map((id) => {
+      const chosen = ids.map((id) => {
         const person = people.get(id);
         if (!person) throw new UserError("Someone on this task isn't in the Discord ID database any more.");
         return person;
       });
       const id = await notion.createTask({
         name,
-        program: program as string | undefined,
+        program,
+        team,
+        subteam,
         deadline: deadline as string | undefined,
-        sprintId: sprintId as string | undefined,
-        assignees,
+        sprintId: sprint?.id,
+        people: chosen,
         assignedBy: lead.name,
       });
       result.created.push({ index, id });

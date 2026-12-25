@@ -59,13 +59,26 @@ const config: BotConfig = {
 	notion: {
 		tasks: {
 			status: "Status",
-			assignee: "Assignee",
+			// The one person responsible for each task (RE: responsible engineer).
+			// The bot also finds a column called RO or Assignee.
+			assignee: "RE",
 			sprint: "Sprint",
 			program: "Program",
 			deadline: "Deadline",
 			completedOn: "Completed On",
 			// Optional Text column: who assigned the task from Deep View
 			assignedBy: "Assigned By",
+			// Optional: people helping. They see the task, but can't finish it.
+			contributors: "Contributors",
+			// Optional: other programs whose leads should see the task too
+			supporting: "Supporting",
+			// Optional: a team inside a program, like SUAS in VFD
+			team: "Team",
+			// Optional: who does the work, like Structures or Flight Sciences
+			subteam: "Subteam",
+			// Optional formulas, for tasks split into subtasks
+			subtasksDone: "Subtasks Done",
+			partOf: "Part Of",
 		},
 		discordIds: {
 			notionUser: "Notion User",
@@ -77,6 +90,19 @@ const config: BotConfig = {
 			lead: "Lead",
 		},
 	},
+
+	/**
+	 * Programs with their own Tasks and Sprints databases. Everyone else's tasks are in the
+	 * main one, which is set up with `npm run setup`. These IDs aren't secret.
+	 *   program   The program's name. It should match the Discord role, or leads.programRoles.
+	 *   database  The link or ID of its Tasks database, not the page it's on. The bot's Notion
+	 *             connection needs access to it: open the page it's on > ••• > Connections.
+	 * The bot carries on without a database it can't open. `npm run check` says which.
+	 */
+	programDatabases: [
+		{program: "VFD", database: "4417c4ac81ba811aa24aec63b19f76b2"},
+		{program: "Evair", database: "4417c4ac81ba81acbb9bd802da7384fc"},
+	],
 
 	/**
 	 * Weekly briefs: a summary of a sub-team's tasks, posted to a Discord channel on a

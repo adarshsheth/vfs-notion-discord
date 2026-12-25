@@ -414,11 +414,20 @@ async function check(s: Settings): Promise<void> {
   const notion = new Notion(env);
   const schemas = await notion.schemas();
   console.log("  ✅ Notion: Tasks, Discord ID and Sprints databases look right");
-  if (!schemas.tasks.deadline) console.log('  ℹ️  Tasks has no "Deadline" date, so due dates won\'t be shown.');
-  if (!schemas.tasks.completedOn) console.log('  ℹ️  Tasks has no "Completed On" date, so none will be recorded.');
-  if (!schemas.teamMember) console.log("  ℹ️  Tasks has no relation to the Discord ID database, so On-Time Rate can't work.");
-  const sprints = (await notion.currentSprintIds()).length;
-  console.log(sprints ? `  ✅ Current sprints: ${sprints}` : "  ⚠️  No sprint is marked Current, so everyone's list is empty.");
+  const sprints = await notion.currentSprints();
+  for (const board of schemas.boards) {
+    const { tasks } = board;
+    const label = board.program ? `${board.program} Tasks` : "Tasks";
+    if (board.program) console.log(`  ✅ ${board.program} has its own Tasks and Sprints databases, and the bot can use them`);
+    if (!tasks.deadline) console.log(`  ℹ️  ${label} has no "Deadline" date, so due dates won't be shown.`);
+    if (!tasks.completedOn) console.log(`  ℹ️  ${label} has no "Completed On" date, so none will be recorded.`);
+    if (!tasks.contributors) console.log(`  ℹ️  ${label} has no "Contributors" Person column, so everyone on a task shares "${tasks.assignee}".`);
+    if (!tasks.assignedBy) console.log(`  ℹ️  ${label} has no "Assigned By" Text column, so new tasks won't say who assigned them.`);
+    if (!board.teamMember) console.log(`  ℹ️  ${label} has no relation to the Discord ID database, so its tasks don't count towards On-Time Rate.`);
+    const current = sprints.filter((s) => s.board === board.key).map((s) => s.name);
+    console.log(current.length ? `  ✅ ${label}, current sprint: ${current.join(", ")}` : `  ⚠️  ${label}: no sprint includes today, so nothing shows under This sprint.`);
+  }
+  for (const { program, reason } of schemas.unusable) console.log(`  ⚠️  ${program}'s own database isn't used yet. ${reason}`);
   const unlinked = (await notion.roster()).filter((e) => !e.discordId).map((e) => e.name);
   if (unlinked.length) {
     const names = unlinked.length > 10 ? `${unlinked.slice(0, 10).join(", ")} and ${unlinked.length - 10} more` : unlinked.join(", ");
@@ -434,7 +443,7 @@ async function check(s: Settings): Promise<void> {
     if (!(error instanceof DiscordError)) throw error;
     console.log("  ℹ️  /linkall needs Server Members Intent: Developer Portal > your app > Bot > turn it on > Save.");
   }
-  await checkBriefs(env, schemas.tasks.programOptions);
+  await checkBriefs(env, schemas.programs);
   await checkLeads(env, schemas);
 
   const mode = settings.deepView ?? "link";
@@ -458,10 +467,9 @@ async function checkLeads(env: Env, schemas: Schemas): Promise<void> {
   const missing = [...wanted, ...Object.values(programRoles).flat(), ...allPrograms].filter((w) => !roles.some((role) => roleMatches(role, [w])));
   if (missing.length) console.log(`  ⚠️  leads in bot.config.ts names Discord roles that don't exist: ${missing.join(", ")}`);
   else console.log(`  ✅ Leads: ${wanted.length ? `anyone with the role ${wanted.join(" or ")}` : "no Discord roles set"}`);
-  const strangers = Object.keys(programRoles).filter((p) => !schemas.tasks.programOptions.includes(p));
+  const strangers = Object.keys(programRoles).filter((p) => !schemas.programs.includes(p));
   if (strangers.length) console.log(`  ⚠️  leads.programRoles has programs that aren't in Notion: ${strangers.join(", ")}`);
   if (!schemas.roster.lead) console.log('  ℹ️  The Discord ID database has no "Lead" Checkbox column, so only Discord roles make someone a lead.');
-  if (!schemas.tasks.assignedBy) console.log('  ℹ️  The Tasks database has no "Assigned By" Text column, so new tasks won\'t say who assigned them.');
 }
 
 /** Each brief's programs exist in Notion, and its channel is in the bot's server. */

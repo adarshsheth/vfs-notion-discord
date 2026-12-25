@@ -1,6 +1,6 @@
 /** The shape of bot.config.ts, and checks that it's filled in correctly. */
 
-import { isTimezone } from "./config.ts";
+import { isTimezone, parseNotionId } from "./config.ts";
 
 export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 export type Day = (typeof DAYS)[number];
@@ -23,6 +23,7 @@ export interface Brief {
 export interface PropertyNames {
   tasks: {
     status: string;
+    /** The one person responsible. "RE", "RO" and "Assignee" are found whatever this says. */
     assignee: string;
     sprint: string;
     program: string;
@@ -30,6 +31,18 @@ export interface PropertyNames {
     completedOn: string;
     /** Optional: the Assign tab writes the lead's name here */
     assignedBy?: string;
+    /** Optional: people helping on a task */
+    contributors?: string;
+    /** Optional: other programs whose leads should see a task */
+    supporting?: string;
+    /** Optional: a team inside a program */
+    team?: string;
+    /** Optional: who does the work, like Structures */
+    subteam?: string;
+    /** Optional formula: how many subtasks are finished, like "1 of 2" */
+    subtasksDone?: string;
+    /** Optional formula: the main task's name, on a subtask */
+    partOf?: string;
   };
   discordIds: {
     notionUser: string;
@@ -62,18 +75,26 @@ export interface BotConfig {
   /** Who can assign tasks in Deep View, besides people ticked as Lead in Notion. */
   leads?: Leads;
   notion: PropertyNames;
+  /** Programs that keep their tasks in their own Notion database, by database link or ID. */
+  programDatabases?: { program: string; database: string }[];
   briefs: Brief[];
 }
 
 export const DEFAULT_NAMES: PropertyNames = {
   tasks: {
     status: "Status",
-    assignee: "Assignee",
+    assignee: "RE",
     sprint: "Sprint",
     program: "Program",
     deadline: "Deadline",
     completedOn: "Completed On",
     assignedBy: "Assigned By",
+    contributors: "Contributors",
+    supporting: "Supporting",
+    team: "Team",
+    subteam: "Subteam",
+    subtasksDone: "Subtasks Done",
+    partOf: "Part Of",
   },
   discordIds: { notionUser: "Notion User", discordId: "Discord ID", discordName: "Discord Name", linkNotes: "Link Notes", lead: "Lead" },
 };
@@ -101,6 +122,17 @@ export function configProblems(config: BotConfig): string[] {
   for (const [key, roles] of roleLists) {
     if (!Array.isArray(roles) || roles.some((r) => typeof r !== "string" || !r.trim())) {
       problems.push(`leads.${key} should be a list of Discord role names or IDs in quotes, e.g. ["Leadership"].`);
+    }
+  }
+  const separate = new Set<string>();
+  for (const { program, database } of config.programDatabases ?? []) {
+    if (!program?.trim()) problems.push("programDatabases has an entry with no program.");
+    else if (separate.has(program)) problems.push(`programDatabases has "${program}" twice. Each program has one database.`);
+    separate.add(program);
+    try {
+      parseNotionId(database ?? "");
+    } catch {
+      problems.push(`programDatabases: "${database}" isn't a Notion database link or ID.`);
     }
   }
   const names = new Set<string>();

@@ -1,18 +1,23 @@
 /** What every task view shares: the task's shape, its dates and colours, and the gauge. */
 
 import { el } from "./dom.ts";
+import { mergeStatuses } from "../src/statuses.ts";
+import type { StatusOption } from "../src/statuses.ts";
 
-export interface Status {
-  id: string;
-  name: string;
-  isDone: boolean;
-  color?: string;
-}
+export type Status = StatusOption;
+/** Each database's own statuses */
+export type StatusLists = Record<string, Status[]>;
 export interface Task {
   id: string;
   name: string;
   url: string;
   program: string | null;
+  team: string | null;
+  subteams: string[];
+  /** Which database it's in, for its statuses and sprints */
+  board: string;
+  subtasks: string | null;
+  partOf: string | null;
   status: string;
   deadline: { value: string; hasTime: boolean } | null;
   late: boolean;
@@ -20,6 +25,21 @@ export interface Task {
   sprint: string | null;
   current: boolean;
 }
+
+/** The statuses to offer for several tasks at once: the ones their databases have between them. */
+export function statusesFor(lists: StatusLists, boards: Iterable<string>): Status[] {
+  const some = [...new Set(boards)].flatMap((board) => (lists[board] ? [lists[board]] : []));
+  return mergeStatuses(some.length ? some : Object.values(lists));
+}
+
+/** "VFD SUAS, Structures", or just the program */
+export const programText = (task: Task): string =>
+  [[task.program, task.team].filter(Boolean).join(" "), ...task.subteams].filter(Boolean).join(", ");
+
+/** How it fits with other tasks: "Part of Wing report", "1 of 2 subtasks done". */
+export const subtaskText = (task: Task): string =>
+  [task.partOf ? `Part of ${task.partOf}` : "", task.subtasks ? `${task.subtasks} subtasks done` : ""].filter(Boolean).join(", ");
+
 // --- Dates ---------------------------------------------------------------------------
 
 export function dateText(task: Task): string {

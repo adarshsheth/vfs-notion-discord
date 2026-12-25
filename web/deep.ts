@@ -9,16 +9,21 @@ import { DiscordSDK } from "@discord/embedded-app-sdk";
 import { openAssign } from "./assign.ts";
 import { el } from "./dom.ts";
 import { closeProgram, openProgram } from "./program.ts";
-import { dateText, dotFor, gauge, relativeText, sortKey, whenOf } from "./tasks.ts";
-import type { Status, Task, When } from "./tasks.ts";
+import { dateText, dotFor, gauge, programText, relativeText, sortKey, statusesFor, subtaskText, whenOf } from "./tasks.ts";
+import type { Status, StatusLists, Task, When } from "./tasks.ts";
+import { doneStatus } from "../src/statuses.ts";
 
+interface MyTask extends Task {
+  /** Someone else is responsible, so only they or a lead can change it */
+  helping: boolean;
+  owner: string | null;
+}
 interface Board {
   member: { name: string };
   scope: Scope;
   sprint: string | null;
-  statuses: Status[];
-  doneStatusId: string | null;
-  tasks: Task[] | null;
+  statuses: StatusLists;
+  tasks: MyTask[] | null;
   /** Leads also get the Program and Assign tabs */
   isLead: boolean;
 }
@@ -29,6 +34,7 @@ const params = new URLSearchParams(location.search);
 // Discord adds these when it opens the page as an Activity
 const inDiscord = params.has("frame_id") && params.has("instance_id");
 document.documentElement.classList.toggle("in-discord", inDiscord);
+document.documentElement.classList.toggle("in-discord-app", inDiscord && params.get("platform") === "mobile");
 
 let auth = "";
 let sdk: DiscordSDK | undefined;
@@ -129,15 +135,15 @@ function message(title: string, body: string, action?: HTMLElement): void {
 
 type SortKey = "deadline" | "name" | "program" | "status";
 
-function shownTasks(tasks: Task[]): Task[] {
+function shownTasks(tasks: MyTask[]): MyTask[] {
   const search = view.search.trim().toLowerCase();
   const picked = tasks.filter((t) => {
-    if (search && !`${t.name} ${t.program ?? ""} ${t.status} ${t.sprint ?? ""}`.toLowerCase().includes(search)) return false;
+    if (search && !`${t.name} ${programText(t)} ${t.status} ${t.sprint ?? ""} ${t.partOf ?? ""}${t.helping ? " helping" : ""}`.toLowerCase().includes(search)) return false;
     if (view.when !== "all" && whenOf(t) !== view.when) return false;
     return view.program === "all" || t.program === view.program;
   });
   const text = (t: Task) =>
-    view.sort === "name" ? t.name : view.sort === "program" ? (t.program ?? "￿") : t.status;
+    view.sort === "name" ? t.name : view.sort === "program" ? (programText(t) || "￿") : t.status;
   picked.sort((a, b) => {
     const order =
       view.sort === "deadline" ? sortKey(a) - sortKey(b) || a.name.localeCompare(b.name) : text(a).localeCompare(text(b));
@@ -150,7 +156,7 @@ function shownTasks(tasks: Task[]): Task[] {
 
 async function setStatus(taskIds: string[], statusId: string): Promise<void> {
   if (!board || view.busy || !taskIds.length) return;
-  const status = board.statuses.find((s) => s.id === statusId);
+  const status = Object.values(board.statuses).flat().find((s) => s.id === statusId);
   view.busy = true;
   render();
   let changed = 0;
@@ -183,11 +189,15 @@ function openLink(event: MouseEvent, url: string): void {
   sdk.commands.openExternalLink({ url }).catch(() => toast("Discord wouldn't open that link.", "error"));
 }
 
-function statusPill(task: Task, statuses: Status[]): HTMLElement {
+function statusPill(task: MyTask, statuses: Status[]): HTMLElement {
   const current = statuses.find((s) => s.name === task.status);
   const select = el(
     "select",
-    { "aria-label": `Status of ${task.name}`, disabled: view.busy },
+    {
+      "aria-label": `Status of ${task.name}`,
+      disabled: view.busy || task.helping,
+      title: task.helping ? "You're helping, so whoever is responsible changes this" : undefined,
+    },
     ...statuses.map((s) => el("option", { value: s.id, selected: s === current }, s.name)),
   );
   select.addEventListener("change", () => setStatus([task.id], select.value));
@@ -274,7 +284,7 @@ async function switchTab(tab: typeof view.tab, program?: string): Promise<void> 
 
 function render(): void {
   if (!board || view.tab !== "mine") return;
-  const { member, sprint, statuses, doneStatusId, tasks, scope } = board;
+  const { member, sprint, statuses, tasks, scope } = board;
   const late = tasks?.filter((t) => t.late).length ?? 0;
   const scopeButton = (value: Scope, label: string) =>
     el(
@@ -321,7 +331,7 @@ function render(): void {
     return;
   }
 
-  for (const id of view.selected) if (!tasks.some((t) => t.id === id)) view.selected.delete(id);
+  for (const id of view.selected) if (!tasks.some((t) => t.id === id && !t.helping)) view.selected.delete(id);
   const programs = [...new Set(tasks.map((t) => t.program).filter((p): p is string => !!p))].sort();
   if (view.program !== "all" && !programs.includes(view.program)) view.program = "all";
   const shown = shownTasks(tasks);
@@ -367,15 +377,16 @@ function render(): void {
       : null,
   );
 
-  const allTicked = shown.length > 0 && shown.every((t) => view.selected.has(t.id));
+  const own = shown.filter((t) => !t.helping);
+  const allTicked = own.length > 0 && own.every((t) => view.selected.has(t.id));
   const tickAll = el("input", {
     type: "checkbox",
     "aria-label": "Tick every task shown",
     checked: allTicked,
-    disabled: view.busy || !shown.length,
+    disabled: view.busy || !own.length,
   });
   tickAll.addEventListener("change", () => {
-    for (const t of shown) tickAll.checked ? view.selected.add(t.id) : view.selected.delete(t.id);
+    for (const t of own) tickAll.checked ? view.selected.add(t.id) : view.selected.delete(t.id);
     render();
   });
   const sortSelect = el(
@@ -407,13 +418,14 @@ function render(): void {
       type: "checkbox",
       "aria-label": `Tick ${task.name}`,
       checked: view.selected.has(task.id),
-      disabled: view.busy,
+      disabled: view.busy || task.helping,
     });
     tick.addEventListener("change", () => {
       tick.checked ? view.selected.add(task.id) : view.selected.delete(task.id);
       render();
     });
     const tone = task.late ? " late" : !task.deadline ? " none" : task.daysLeft !== null && task.daysLeft <= 2 ? " soon" : "";
+    const notes = subtaskText(task);
     return el(
       "div",
       { class: `row task${view.selected.has(task.id) ? " ticked" : ""}` },
@@ -422,6 +434,14 @@ function render(): void {
         "div",
         { class: "name" },
         el("a", { href: task.url, target: "_blank", rel: "noopener", onclick: (e: MouseEvent) => openLink(e, task.url) }, task.name),
+        task.helping || notes
+          ? el(
+              "span",
+              { class: "small" },
+              task.helping ? el("span", { class: "helping" }, task.owner ? `Helping ${task.owner}` : "Helping") : null,
+              task.helping && notes ? `, ${notes}` : notes,
+            )
+          : null,
       ),
       el(
         "div",
@@ -429,12 +449,12 @@ function render(): void {
         el(
           "span",
           { class: "program" },
-          el("span", {}, task.program ?? ""),
+          el("span", {}, programText(task)),
           scope === "all" ? el("span", { class: `spr${task.current ? " now" : ""}` }, task.sprint ?? "No sprint") : null,
         ),
         el("span", { class: `due${tone}` }, el("span", { class: "when" }, dateText(task)), relativeText(task) ? el("span", { class: "rel" }, relativeText(task)) : null),
       ),
-      statusPill(task, statuses),
+      statusPill(task, statuses[task.board] ?? []),
     );
   });
 
@@ -448,11 +468,13 @@ function render(): void {
   const ticked = [...view.selected];
   let bar: HTMLElement | null = null;
   if (ticked.length) {
+    const offered = statusesFor(statuses, tasks.filter((t) => view.selected.has(t.id)).map((t) => t.board));
+    const done = doneStatus(offered);
     const move = el(
       "select",
       { "aria-label": "Move ticked tasks to", disabled: view.busy },
       el("option", { value: "" }, "Move to…"),
-      ...statuses.map((s) => el("option", { value: s.id }, s.name)),
+      ...offered.map((s) => el("option", { value: s.id }, s.name)),
     );
     move.addEventListener("change", () => move.value && setStatus(ticked, move.value));
     bar = el(
@@ -463,7 +485,7 @@ function render(): void {
       move,
       el(
         "button",
-        { class: "done", disabled: view.busy || !doneStatusId, onclick: () => doneStatusId && setStatus(ticked, doneStatusId) },
+        { class: "done", disabled: view.busy || !done, onclick: () => done && setStatus(ticked, done.id) },
         view.busy ? "Saving…" : "Mark done",
       ),
     );

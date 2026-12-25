@@ -8,7 +8,7 @@ import { todayIn, UserError } from "./config.ts";
 import type { Env } from "./config.ts";
 import { escapeMarkdown, linkText } from "./dashboard.ts";
 import { discord, DiscordError } from "./discord.ts";
-import { isLate, taskUrl } from "./notion.ts";
+import { boardFor, isLate, sprintNames, taskUrl } from "./notion.ts";
 import type { Notion, RosterEntry, Sprint, Task } from "./notion.ts";
 import { DAYS, parseTime, SECTIONS } from "./settings.ts";
 import type { Brief, Day } from "./settings.ts";
@@ -62,18 +62,21 @@ export interface BriefData {
   /** undefined when the Tasks database has no Completed On column */
   finished?: Task[];
   roster: RosterEntry[];
+  /** Which database a program's tasks are in */
+  boardOf: (program: string) => string;
 }
 
 /** Everything any brief needs, read once so several briefs cost the same as one. */
 export async function loadBriefData(notion: Notion, briefs: Brief[], now = new Date()): Promise<BriefData> {
   const lookBack = Math.max(7, ...briefs.map((b) => b.lookBackDays ?? 7));
   const sprints = await notion.currentSprints();
-  const [open, finished, roster] = await Promise.all([
-    notion.unfinishedTasks(sprints.map((s) => s.id)),
+  const [schemas, open, finished, roster] = await Promise.all([
+    notion.schemas(),
+    notion.unfinishedTasks(sprints),
     notion.finishedSince(addDays(notion.today(now), -lookBack)),
     notion.roster(),
   ]);
-  return { sprints, open, finished, roster };
+  return { sprints, open, finished, roster, boardOf: (program) => boardFor(schemas, program).key };
 }
 
 function shortDate(date: string): string {
@@ -120,7 +123,7 @@ export function briefMessage(brief: Brief, data: BriefData, now: Date, timezone:
   const people = new Map<string, RosterEntry>();
   for (const entry of data.roster) for (const id of entry.notionUserIds) people.set(id, entry);
 
-  /** Names of a task's assignees: a Discord mention when linked, else their name. */
+  /** Who is responsible for a task: a Discord mention when linked, else their name. */
   const who = (task: Task): string[] => {
     const names = task.assigneeIds.map((id, i) => {
       const entry = people.get(id);
@@ -182,10 +185,11 @@ export function briefMessage(brief: Brief, data: BriefData, now: Date, timezone:
     }
   }
 
-  const sprintNames = data.sprints.map((s) => escapeMarkdown(s.name)).join(", ");
-  const description = data.sprints.length
-    ? `**${sprintNames}** · ${open.length} open · ${late.length} late`
-    : "No sprint is marked **Current** in Notion, so there are no open tasks to show.";
+  const boards = brief.programs?.map(data.boardOf);
+  const sprint = sprintNames(data.sprints.filter((s) => !boards || boards.includes(s.board)));
+  const description = sprint
+    ? `**${escapeMarkdown(sprint)}** · ${open.length} open · ${late.length} late`
+    : "No sprint in Notion includes today, so there are no open tasks to show.";
 
   const lateIds = [
     ...new Set(

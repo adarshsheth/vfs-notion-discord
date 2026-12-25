@@ -1,7 +1,7 @@
 /** What members see: the posted dashboard and their private task card. */
 
 import { IS_COMPONENTS_V2 } from "./discord.ts";
-import { daysUntil, isLate, taskUrl } from "./notion.ts";
+import { daysUntil, isHelping, isLate, sprintNames, taskUrl } from "./notion.ts";
 import type { RosterEntry, Sprint, StatusOption, Task } from "./notion.ts";
 
 /** "Legacy View": the task card in Discord. The ID is older than the name, so posted dashboards keep working. */
@@ -121,14 +121,16 @@ function relative(task: Task, now: Date, timezone: string): string {
 }
 
 /** The task's name as a link, and a small grey line under it. */
-export function taskText(task: Task, now: Date, timezone: string): string {
-  const details: string[] = [];
+export function taskText(task: Task, now: Date, timezone: string, helping = false): string {
+  const details: string[] = helping ? ["**Helping**"] : [];
   if (task.deadline) {
     const rel = relative(task, now, timezone);
     details.push(rel ? `${when(task, timezone)}, ${rel}` : when(task, timezone));
   }
-  if (task.program) details.push(task.program);
+  if (task.program) details.push(task.team ? `${task.program} ${escapeMarkdown(task.team)}` : task.program);
+  if (task.subteams.length) details.push(escapeMarkdown(task.subteams.join(", ")));
   details.push(task.status);
+  if (task.subtasks) details.push(`${task.subtasks} subtasks done`);
   return `[${linkText(task.name)}](${taskUrl(task.id)})\n-# ${details.join("  ·  ")}`;
 }
 
@@ -147,7 +149,8 @@ export function tasksCard(
   member: RosterEntry,
   sprints: Sprint[],
   tasks: Task[] | null,
-  statuses: StatusOption[],
+  /** The statuses a task can have: each database has its own */
+  statusesFor: (task: Task) => StatusOption[],
   now: Date,
   timezone: string,
   options: CardOptions = {},
@@ -170,7 +173,7 @@ export function tasksCard(
   const shown = tasks.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const late = tasks.filter((t) => isLate(t, now, timezone)).length;
   const soon = tasks.filter((t) => groupOf(t, now, timezone) === "Due this week").length;
-  const sprintName = sprints.map((s) => s.name).join(" & ") || "This sprint";
+  const sprintName = sprintNames(sprints) ?? "This sprint";
   const summary = [`${tasks.length} open`];
   if (late) summary.push(`${late} late`);
   if (pages > 1) summary.push(`page ${page + 1} of ${pages}`);
@@ -187,6 +190,10 @@ export function tasksCard(
       group = next;
       children.push(text(`-# **${group}**`));
     }
+    if (isHelping(task, member)) {
+      children.push(text(taskText(task, now, timezone, true)));
+      continue;
+    }
     children.push({
       type: 9,
       components: [text(taskText(task, now, timezone))],
@@ -194,15 +201,18 @@ export function tasksCard(
     });
   }
 
-  const selected = shown.find((t) => t.id === options.selectedId);
-  children.push({
+  // Only whoever is responsible for a task can change it
+  const own = shown.filter((task) => !isHelping(task, member));
+  const selected = own.find((t) => t.id === options.selectedId);
+  // Discord refuses a menu with nothing in it
+  if (own.length) children.push({
     type: 1,
     components: [
       {
         type: 3,
         custom_id: cardId(Action.Pick, page),
         placeholder: "Change a task's status…",
-        options: shown.map((task) => ({
+        options: own.map((task) => ({
           label: shorten(task.name, 100),
           value: task.id,
           description: shorten([task.program, task.status].filter(Boolean).join(" · "), 100),
@@ -219,7 +229,7 @@ export function tasksCard(
           type: 3,
           custom_id: cardId(Action.Status, page, selected.id),
           placeholder: shorten(`Set “${selected.name}” to…`, 150),
-          options: statuses.slice(0, MAX_OPTIONS).map((status) => ({
+          options: statusesFor(selected).slice(0, MAX_OPTIONS).map((status) => ({
             label: shorten(status.name, 100),
             value: status.id,
             ...(status.name === selected.status ? { description: "Current status" } : {}),
@@ -229,7 +239,7 @@ export function tasksCard(
     });
   }
   const buttons: unknown[] = [
-    { type: 2, style: 1, custom_id: cardId(Action.Bulk, page), label: "Mark several done" },
+    ...(own.length ? [{ type: 2, style: 1, custom_id: cardId(Action.Bulk, page), label: "Mark several done" }] : []),
     { type: 2, style: 2, custom_id: cardId(Action.Refresh, page), label: "Refresh" },
   ];
   if (pages > 1) {

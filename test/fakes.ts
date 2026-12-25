@@ -2,6 +2,8 @@
 
 export const TASKS_DB = "a".repeat(32);
 export const ROSTER_DB = "b".repeat(32);
+/** A program with its own database, once a test turns it on with addVfd() */
+export const VFD_DB = "c".repeat(32);
 
 const text = (value: string) => (value ? [{ plain_text: value }] : []);
 
@@ -39,6 +41,34 @@ export function taskPage(
       "Completed On": { type: "date", date: options.completedOn ? { start: options.completedOn } : null },
       "Team Member": { type: "relation", relation: (options.teamMember ?? []).map((id) => ({ id })) },
       Sprint: { type: "relation", relation: (options.sprints ?? ["sprint-now"]).map((id) => ({ id })) },
+    },
+  };
+}
+
+/** A task in VFD's own database, which says RE and has teams, helpers and more statuses. */
+export function vfdPage(
+  id: string,
+  name: string,
+  options: { re?: string; helpers?: string[]; status?: string; team?: string; subteam?: string; supporting?: string[]; deadline?: string; completedOn?: string; subtasks?: string; partOf?: string; sprints?: string[] } = {},
+) {
+  const people = (ids: string[]) => ({ type: "people", people: ids.map((id) => ({ id })) });
+  return {
+    id,
+    parent: { type: "data_source_id", data_source_id: "vfd" },
+    properties: {
+      Name: { type: "title", title: text(name) },
+      Status: { type: "status", status: { name: options.status ?? "To Do" } },
+      RE: people(options.re === "" ? [] : [options.re ?? "u1"]),
+      Contributors: people(options.helpers ?? []),
+      Team: { type: "select", select: options.team ? { name: options.team } : null },
+      Subteam: { type: "multi_select", multi_select: options.subteam ? [{ name: options.subteam }] : [] },
+      Supporting: { type: "multi_select", multi_select: (options.supporting ?? []).map((name) => ({ name })) },
+      Deadline: { type: "date", date: options.deadline ? { start: options.deadline } : null },
+      "Completed On": { type: "date", date: options.completedOn ? { start: options.completedOn } : null },
+      "Team Member": { type: "relation", relation: [] },
+      Sprint: { type: "relation", relation: (options.sprints ?? ["vfd-now"]).map((id) => ({ id })) },
+      "Subtasks Done": { type: "formula", formula: { type: "string", string: options.subtasks ?? "" } },
+      "Part Of": { type: "formula", formula: { type: "string", string: options.partOf ?? "" } },
     },
   };
 }
@@ -82,8 +112,56 @@ export class FakeNotion {
       taskPage("t-other", "Someone else's", { assignee: "u9" }),
     ],
     roster: [rosterPage("r1", "Sam", "42"), rosterPage("r2", "Alex", "", "u2")],
-    sprints: [{ id: "sprint-now", properties: { "Sprint name": { type: "title", title: text("Sprint 4") } } }],
+    sprints: [
+      {
+        id: "sprint-now",
+        properties: { "Sprint name": { type: "title", title: text("Sprint 4") }, "Sprint status": { type: "status", status: { name: "Current" } } },
+      },
+    ],
   };
+
+  addVfd(rows: any[] = []) {
+    const sprint = (id: string, name: string, start: string, end: string) => ({
+      id,
+      properties: { "Sprint name": { type: "title", title: text(name) }, Dates: { type: "date", date: { start, end } } },
+    });
+    const options = (...names: string[]) => ({ options: names.map((name) => ({ name })) });
+    this.sources.vfd = {
+      Name: { type: "title" },
+      Status: {
+        type: "status",
+        status: {
+          options: [["v1", "To Do"], ["v2", "In Progress"], ["v3", "Blocked"], ["v4", "For Review"], ["v5", "Done"]].map(([id, name]) => ({ id, name })),
+          groups: [
+            { name: "To-do", option_ids: ["v1"] },
+            { name: "In progress", option_ids: ["v2", "v3", "v4"] },
+            { name: "Complete", option_ids: ["v5"] },
+          ],
+        },
+      },
+      RE: { type: "people" },
+      Contributors: { type: "people" },
+      Team: { type: "select", select: options("SUAS", "VPP") },
+      Subteam: { type: "multi_select", multi_select: options("Structures", "Avionics & Propulsion", "Autonomous Flight Software") },
+      Supporting: { type: "multi_select", multi_select: options("Uplift", "A3M") },
+      Sprint: { type: "relation", relation: { data_source_id: "vfd-sprints" } },
+      "Team Member": { type: "relation", relation: { data_source_id: "roster" } },
+      Deadline: { type: "date" },
+      "Completed On": { type: "date" },
+      "Assigned By": { type: "rich_text" },
+      "Subtasks Done": { type: "formula" },
+      "Part Of": { type: "formula" },
+    };
+    this.sources["vfd-sprints"] = { "Sprint name": { type: "title" }, Dates: { type: "date" } };
+    this.rows.vfd = rows;
+    this.rows["vfd-sprints"] = [
+      sprint("vfd-old", "Sprint 0", "2020-01-01", "2020-01-14"),
+      sprint("vfd-now", "Winter break", "2020-01-15", "2998-12-31"),
+      sprint("vfd-next", "Sprint 1", "2999-01-01", "2999-01-14"),
+    ];
+  }
+  /** Return everything at once, to count requests the way they really are */
+  onePage = false;
   /** Lets a test make Notion refuse a new page. */
   refuse?: (body: any) => boolean;
   /** Lets a test pick which rows a query returns, by data source. */
@@ -96,7 +174,7 @@ export class FakeNotion {
     this.requests.push({ method, path, body });
     const [kind, id, action] = path.split("/");
     if (kind === "databases") {
-      const name = { [TASKS_DB]: "tasks", [ROSTER_DB]: "roster" }[id];
+      const name = { [TASKS_DB]: "tasks", [ROSTER_DB]: "roster", ...(this.sources.vfd ? { [VFD_DB]: "vfd" } : {}) }[id];
       if (!name) return Response.json({ code: "object_not_found" }, { status: 404 });
       return Response.json({ data_sources: [{ id: name }] });
     }
@@ -105,9 +183,10 @@ export class FakeNotion {
       let rows = this.rows[id];
       const wanted = body?.filter?.rich_text?.equals;
       if (wanted !== undefined) rows = rows.filter((r) => r.properties["Discord ID"].rich_text[0]?.plain_text === wanted);
-      if (id === "tasks") rows = rows.filter((r) => this.matches(r, body?.filter));
+      if (id === "tasks" || id === "vfd") rows = rows.filter((r) => this.matches(r, body?.filter));
       // One row per page, so pagination is always exercised
       const start = Number(body?.start_cursor ?? 0);
+      if (this.onePage) return Response.json({ results: rows, has_more: false, next_cursor: null });
       const more = start + 1 < rows.length;
       return Response.json({ results: rows.slice(start, start + 1), has_more: more, next_cursor: more ? String(start + 1) : null });
     }
@@ -117,7 +196,7 @@ export class FakeNotion {
       return Response.json({ id });
     }
     if (kind === "pages" && method === "GET") {
-      return Response.json(this.rows.tasks.find((row) => row.id === id));
+      return Response.json([...this.rows.tasks, ...(this.rows.vfd ?? [])].find((row) => row.id === id));
     }
     return Response.json({});
   };
@@ -130,7 +209,8 @@ export class FakeNotion {
     const prop = row.properties[filter.property];
     if (filter.people?.contains) return prop.people.some((p: any) => p.id === filter.people.contains);
     if (filter.people?.is_not_empty) return prop.people.length > 0;
-    if (filter.relation?.contains) return true;
+    if (filter.relation?.contains) return prop.relation.some((r: any) => r.id === filter.relation.contains);
+    if (filter.multi_select?.contains) return prop.multi_select.some((o: any) => o.name === filter.multi_select.contains);
     if (filter.relation?.is_empty) return prop.relation.length === 0;
     if (filter.status?.does_not_equal) return prop.status.name !== filter.status.does_not_equal;
     if (filter.status?.equals) return prop.status.name === filter.status.equals;

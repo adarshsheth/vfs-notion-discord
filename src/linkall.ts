@@ -10,7 +10,7 @@ import { escapeMarkdown } from "./dashboard.ts";
 import type { Notion, RosterEntry } from "./notion.ts";
 
 /** Each run changes at most this many rows, to stay inside Cloudflare's 50 requests a run. */
-export const MAX_WRITES = 35;
+export const MAX_WRITES = 30;
 
 export interface GuildMember {
   id: string;

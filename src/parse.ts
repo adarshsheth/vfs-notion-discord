@@ -11,6 +11,7 @@ export interface ParsedLine {
   name: string;
   people: string[];
   program?: string;
+  subteam?: string;
   /** YYYY-MM-DD */
   deadline?: string;
   /** Things to check, e.g. a name nobody matches */
@@ -83,16 +84,36 @@ export function pickPerson(query: string, people: Person[]): Person | "several" 
   return found.length ? "several" : undefined;
 }
 
-export function parseLine(line: string, people: Person[], programs: string[], today: string): ParsedLine | undefined {
+/** The subteam a tag means: #structures, the start of a name (#avionics), or its initials (#a&p, #afs). */
+export function pickSubteam(tag: string, subteams: string[]): string | undefined {
+  const squash = (text: string) => plain(text).replace(/ /g, "");
+  const wanted = squash(tag);
+  if (!wanted) return undefined;
+  const initials = (name: string) => plain(name).split(" ").map((word) => word[0]).join("");
+  const exact = subteams.find((s) => squash(s) === wanted || (wanted.length > 1 && initials(s) === wanted));
+  const starts = wanted.length > 2 ? subteams.filter((s) => squash(s).startsWith(wanted)) : [];
+  return exact ?? (starts.length === 1 ? starts[0] : undefined);
+}
+
+/** The program for a task with this subteam: the one chosen if it has it, or else the only one that does. */
+export function programWith(subteam: string | undefined, chosen: string, programs: { name: string; subteams: string[] }[]): string {
+  const having = programs.filter((p) => subteam && p.subteams.includes(subteam));
+  return having.length !== 1 || having[0].name === chosen.split("/")[0] ? chosen : having[0].name;
+}
+
+export function parseLine(line: string, people: Person[], programs: string[], today: string, subteams: string[] = []): ParsedLine | undefined {
   // Bullets, numbering and checkboxes from meeting notes
   let text = line.replace(/^\s*(?:(?:[-*•–]|\d+[.)])\s+)?(?:\[[ xX]?\]\s*)?/, "").trim();
   if (!text) return undefined;
   const result: ParsedLine = { name: "", people: [], notes: [] };
 
-  text = text.replace(/(^|\s)#([\p{L}\p{N}]+)/gu, (whole, space, tag) => {
-    const program = programs.find((p) => plain(p) === plain(tag));
-    if (!program) return whole;
-    result.program = program;
+  text = text.replace(/(^|\s)#([\p{L}\p{N}&]+)/gu, (whole, space, tag) => {
+    // "VFD/SUAS" is a team in a program, and #suas is enough for it
+    const program = programs.find((p) => plain(p) === plain(tag)) ?? programs.find((p) => plain(p.split("/").at(-1)!) === plain(tag));
+    const subteam = program ? undefined : pickSubteam(tag, subteams);
+    if (program) result.program = program;
+    else if (subteam) result.subteam = subteam;
+    else return whole;
     return space;
   });
 
@@ -125,9 +146,9 @@ export function parseLine(line: string, people: Person[], programs: string[], to
   return result.name || result.people.length ? result : undefined;
 }
 
-export function parseList(text: string, people: Person[], programs: string[], today: string): ParsedLine[] {
+export function parseList(text: string, people: Person[], programs: string[], today: string, subteams: string[] = []): ParsedLine[] {
   return text
     .split(/\r?\n/)
-    .map((line) => parseLine(line, people, programs, today))
+    .map((line) => parseLine(line, people, programs, today, subteams))
     .filter((line): line is ParsedLine => !!line);
 }

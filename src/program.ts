@@ -11,13 +11,14 @@ import type { Lead } from "./assign.ts";
 import { addDays } from "./brief.ts";
 import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
-import { boardTask, doneStatus } from "./deep.ts";
+import { boardTask, statusLists } from "./deep.ts";
 import type { BoardTask, Scope } from "./deep.ts";
-import { parseTask } from "./notion.ts";
+import { allStatuses, parseTask, sprintNames } from "./notion.ts";
 import type { Notion, RosterEntry, Task } from "./notion.ts";
+import { statusIn } from "./statuses.ts";
 
 /** Tasks per request, to stay inside Cloudflare's 50 requests a run. The page sends more in turns. */
-export const MAX_EDITS = 15;
+export const MAX_EDITS = 10;
 /** How far back finished tasks go when looking at every sprint */
 const FINISHED_DAYS = 30;
 
@@ -33,62 +34,81 @@ export function programAccess(lead: Lead, programs: string[], leads = settings.l
   return { programs: programsOf(lead.roles, programs, leads?.programRoles), all: false };
 }
 
-const canSee = (access: Access, task: Task) => (task.program ? access.programs.includes(task.program) : access.all);
+/** Leads change tasks in their own programs. */
+const canChange = (access: Access, task: Task) => (task.program ? access.programs.includes(task.program) : access.all);
+/** They also see the ones their programs support. */
+const canSee = (access: Access, task: Task) =>
+  canChange(access, task) || task.supporting.some((name) => access.programs.includes(name));
 
 export interface ProgramTask extends BoardTask {
-  /** id is their Discord ID database row, or null if they aren't in it */
+  /** Whoever is responsible. id is their Discord ID database row, or null if they aren't in it */
   people: { id: string | null; name: string }[];
+  helpers: { id: string | null; name: string }[];
+  /** Other programs that see this task */
+  supports: string[];
+  /** It's another program's task, so this lead can only look */
+  viewOnly: boolean;
   sprintIds: string[];
   done: boolean;
 }
 
 export async function programBoard(notion: Notion, env: Env, lead: Lead, scope: Scope, finished: boolean) {
   const schemas = await notion.schemas();
-  const access = programAccess(lead, schemas.tasks.programOptions);
+  const access = programAccess(lead, schemas.programs);
   const [options, roster] = await Promise.all([assignOptions(notion, env, lead.roles), notion.roster()]);
   const current = options.sprints.filter((s) => s.current);
-  const currentIds = new Set(current.map((s) => s.id));
-  const sprintIds = scope === "all" ? ("any" as const) : [...currentIds];
+  const wantedSprints = scope === "all" ? ("any" as const) : current;
   const now = new Date();
   const today = notion.today(now);
   const wanted = access.all ? "any" : access.programs;
   const [open, done] = await Promise.all([
-    notion.programTasks(wanted, sprintIds),
-    finished ? notion.programTasks(wanted, sprintIds, scope === "all" ? addDays(today, -FINISHED_DAYS) : "any") : [],
+    notion.programTasks(wanted, wantedSprints),
+    finished ? notion.programTasks(wanted, wantedSprints, scope === "all" ? addDays(today, -FINISHED_DAYS) : "any") : [],
   ]);
 
   const byUser = new Map(roster.flatMap((entry) => entry.notionUserIds.map((id): [string, RosterEntry] => [id, entry])));
-  const finishedNames = new Set(schemas.tasks.statuses.filter((s) => s.isDone).map((s) => s.name));
+  const finishedNames = new Map(
+    schemas.boards.map((b) => [b.key, new Set(b.tasks.statuses.filter((s) => s.isDone).map((s) => s.name))]),
+  );
   const toProgramTask = (task: Task): ProgramTask => {
-    const people = new Map<string, ProgramTask["people"][number]>();
-    task.assigneeIds.forEach((userId, i) => {
-      const entry = byUser.get(userId);
-      // Names only line up with IDs when Notion gave us all of them
-      const notionName = task.assigneeNames.length === task.assigneeIds.length ? task.assigneeNames[i] : undefined;
-      people.set(entry?.pageId ?? userId, { id: entry?.pageId ?? null, name: entry?.name ?? notionName ?? "Unknown person" });
-    });
-    const done = finishedNames.has(task.status);
+    const named = (ids: string[], names: string[] = []) => {
+      const people = new Map<string, ProgramTask["people"][number]>();
+      ids.forEach((userId, i) => {
+        const entry = byUser.get(userId);
+        // Names only line up with IDs when Notion gave us all of them
+        const notionName = names.length === ids.length ? names[i] : undefined;
+        people.set(entry?.pageId ?? userId, { id: entry?.pageId ?? null, name: entry?.name ?? notionName ?? "Unknown person" });
+      });
+      return [...people.values()];
+    };
+    const done = !!finishedNames.get(task.board)?.has(task.status);
     const base = boardTask(task, now, notion.timezone);
-    const sprint = options.sprints.find((s) => s.current && task.sprintIds.includes(s.id)) ?? options.sprints.find((s) => task.sprintIds.includes(s.id));
+    const sprint = options.sprints.find((s) => task.sprintIds.includes(s.id)); // Current ones are listed first
     return {
       ...base,
       late: base.late && !done,
       sprint: sprint?.name ?? null,
-      current: task.sprintIds.some((id) => currentIds.has(id)),
-      people: [...people.values()],
+      current: !!sprint?.current,
+      people: named(task.assigneeIds, task.assigneeNames),
+      helpers: named(task.contributorIds),
+      supports: task.supporting,
+      viewOnly: !canChange(access, task),
       sprintIds: task.sprintIds,
       done,
     };
   };
+  const own = options.programs.filter((p) => access.programs.includes(p.name));
+  const ownBoards = new Set(own.map((p) => p.board));
   return {
     programs: access.programs,
+    /** Where each of them keeps its tasks, its teams and subteams, and what it calls whoever is responsible */
+    details: own.map(({ name, board, teams, subteams, owner }) => ({ name, board, teams, subteams, owner })),
     all: access.all,
     scope,
-    sprint: current.map((s) => s.name).join(" & ") || null,
+    sprint: sprintNames(current.filter((s) => access.all || ownBoards.has(s.board))),
     sprints: options.sprints,
     people: options.people,
-    statuses: schemas.tasks.statuses,
-    doneStatusId: doneStatus(schemas.tasks.statuses)?.id ?? null,
+    statuses: statusLists(schemas),
     tasks: [...open, ...done].filter((task) => canSee(access, task)).map(toProgramTask),
     today,
   };
@@ -104,44 +124,57 @@ export interface EditResult {
 /** Change the status, people, deadline or sprint of tasks in the lead's programs. */
 export async function editTasks(notion: Notion, lead: Lead, taskIds: string[], input: unknown): Promise<EditResult> {
   const change = (input ?? {}) as Record<string, unknown>;
-  const { tasks: schema, teamMember } = await notion.schemas();
-  const access = programAccess(lead, schema.programOptions);
+  const schemas = await notion.schemas();
+  const access = programAccess(lead, schemas.programs);
+  const everyStatus = allStatuses(schemas);
 
-  const status = change.statusId === undefined ? undefined : schema.statuses.find((s) => s.id === change.statusId);
-  if (change.statusId !== undefined && !status) throw new UserError("That status no longer exists in Notion. Press Refresh.");
-
-  const { deadline, sprintId } = change;
-  if (deadline !== undefined) {
-    if (!schema.deadline) throw new UserError("The Tasks database has no Deadline column.");
-    if (deadline !== null && !(typeof deadline === "string" && isDate(deadline))) throw new UserError("That deadline isn't a real date.");
+  const { statusId, deadline, sprintId } = change;
+  if (statusId !== undefined && !everyStatus.flat().some((s) => s.id === statusId)) {
+    throw new UserError("That status no longer exists in Notion. Press Refresh.");
   }
-  if (sprintId !== undefined && sprintId !== null && !(await notion.allSprints()).some((s) => s.id === sprintId)) {
-    throw new UserError("That sprint isn't in Notion any more. Press Refresh.");
+  if (deadline !== undefined && deadline !== null && !(typeof deadline === "string" && isDate(deadline))) {
+    throw new UserError("That deadline isn't a real date.");
   }
+  const sprint = typeof sprintId === "string" ? (await notion.allSprints()).find((s) => s.id === sprintId) : undefined;
+  if (sprintId !== undefined && sprintId !== null && !sprint) throw new UserError("That sprint isn't in Notion any more. Press Refresh.");
 
-  let people: RosterEntry[] | undefined;
+  let owner: RosterEntry | null | undefined;
+  let helpers: RosterEntry[] | undefined;
   let known = new Set<string>();
-  if (change.people !== undefined) {
-    const ids = [...new Set(Array.isArray(change.people) ? change.people : [])];
-    if (ids.length > MAX_PEOPLE) throw new UserError(`Share a task between at most ${MAX_PEOPLE} people.`);
+  if (change.owner !== undefined || change.helpers !== undefined) {
     const roster = (await notion.roster()).filter((entry) => entry.notionUserIds.length);
     known = new Set(roster.flatMap((entry) => entry.notionUserIds));
-    people = ids.map((id) => {
+    const find = (id: unknown) => {
       const entry = roster.find((r) => r.pageId === id);
       if (!entry) throw new UserError("Someone you picked isn't in the Discord ID database any more. Press Refresh.");
       return entry;
-    });
+    };
+    if (change.owner !== undefined) owner = change.owner === null ? null : find(change.owner);
+    if (change.helpers !== undefined) {
+      const ids = [...new Set(Array.isArray(change.helpers) ? change.helpers : [])];
+      if (ids.length > MAX_PEOPLE) throw new UserError(`Share a task between at most ${MAX_PEOPLE} people.`);
+      helpers = ids.map(find);
+    }
   }
-  if (!status && deadline === undefined && sprintId === undefined && !people) throw new UserError("Pick something to change.");
+  if (statusId === undefined && deadline === undefined && sprintId === undefined && owner === undefined && !helpers) {
+    throw new UserError("Pick something to change.");
+  }
 
   const result: EditResult = { changed: [], problems: [], before: [] };
   const editOne = async (taskId: string) => {
     try {
-      const page = await notion.request("GET", `pages/${encodeURIComponent(taskId)}`);
-      // The connection can read other databases too, so make sure this really is a task
-      if (page?.parent?.data_source_id !== schema.sourceId) throw new UserError("That task isn't in Notion any more. Press Refresh.");
-      const task = parseTask(page, schema);
-      if (!canSee(access, task)) throw new UserError(`"${task.name}" isn't in one of your programs.`);
+      const { page, board } = await notion.taskPage(taskId);
+      const { tasks: schema, teamMember } = board;
+      const task = parseTask(page, board);
+      if (!canChange(access, task)) throw new UserError(`"${task.name}" isn't in one of your programs.`);
+      const status = statusId === undefined ? undefined : statusIn(schema.statuses, statusId as string, everyStatus);
+      if (statusId !== undefined && !status) {
+        const name = everyStatus.flat().find((s) => s.id === statusId)!.name;
+        throw new UserError(`"${task.name}" can't be ${name}: ${task.program ?? "its database"} doesn't use that status.`);
+      }
+      if (sprint && sprint.board !== board.key) throw new UserError(`"${sprint.name}" isn't a sprint for "${task.name}". Pick another.`);
+      if (deadline !== undefined && !schema.deadline) throw new UserError("The Tasks database has no Deadline column.");
+      if (helpers && !schema.contributors) throw new UserError("The Tasks database has no Contributors column.");
       const old = page.properties;
       const next: Record<string, any> = {};
       const before: Record<string, any> = {};
@@ -165,20 +198,30 @@ export async function editTasks(notion: Notion, lead: Lead, taskIds: string[], i
         next[schema.sprint] = { relation: sprintId === null ? [] : [{ id: sprintId }] };
         before[schema.sprint] = relation(schema.sprint);
       }
-      if (people) {
-        next[schema.assignee] = {
-          people: [
-            // Keep anyone who isn't in the Discord ID database: the page can't show them as a choice
-            ...task.assigneeIds.filter((id) => !known.has(id)),
-            // Someone with two Notion accounts keeps the one already on the task
-            ...people.map((p) => p.notionUserIds.find((id) => task.assigneeIds.includes(id)) ?? p.notionUserIds[0]),
-          ].map((id) => ({ id })),
-        };
-        before[schema.assignee] = { people: task.assigneeIds.map((id) => ({ id })) };
+      // Someone with two Notion accounts keeps the one already on the task
+      const account = (entry: RosterEntry, has: string[]) => entry.notionUserIds.find((id) => has.includes(id)) ?? entry.notionUserIds[0];
+      const asPeople = (ids: string[]) => ({ people: ids.map((id) => ({ id })) });
+      const oldHelpers: string[] = schema.contributors ? (old[schema.contributors]?.people ?? []).map((p: any) => p.id) : [];
+      let nextHelpers = helpers && [
+        // Keep anyone who isn't in the Discord ID database: the page can't show them as a choice
+        ...oldHelpers.filter((id) => !known.has(id)),
+        ...helpers.map((entry) => account(entry, oldHelpers)),
+      ];
+      if (owner !== undefined) {
+        // One person is responsible, so the new one replaces whoever was
+        next[schema.assignee] = asPeople(owner ? [account(owner, task.assigneeIds)] : []);
+        before[schema.assignee] = asPeople(task.assigneeIds);
         if (teamMember) {
-          next[teamMember] = { relation: people.map((p) => ({ id: p.pageId })) };
+          next[teamMember] = { relation: owner ? [{ id: owner.pageId }] : [] };
           before[teamMember] = relation(teamMember);
         }
+        // They can't also be helping
+        const now = nextHelpers ?? oldHelpers;
+        if (owner && now.some((id) => owner.notionUserIds.includes(id))) nextHelpers = now.filter((id) => !owner.notionUserIds.includes(id));
+      }
+      if (nextHelpers) {
+        next[schema.contributors!] = asPeople(nextHelpers);
+        before[schema.contributors!] = asPeople(oldHelpers);
       }
       await notion.updatePage(taskId, next);
       result.changed.push(taskId);

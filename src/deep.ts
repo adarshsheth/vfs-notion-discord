@@ -11,8 +11,8 @@ import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
 import { API } from "./discord.ts";
 import { errorMessage, notionFor } from "./interactions.ts";
-import { daysUntil, isLate, taskUrl } from "./notion.ts";
-import type { Notion, RosterEntry, StatusOption, Task } from "./notion.ts";
+import { daysUntil, isHelping, isLate, sprintNames, sprintsOf, taskUrl } from "./notion.ts";
+import type { Notion, RosterEntry, Schemas, StatusOption, Task } from "./notion.ts";
 import { addDays } from "./brief.ts";
 import { editTasks, MAX_EDITS, programBoard } from "./program.ts";
 import { assignOptions, createTasks, leadStatus, MAX_NEW_TASKS } from "./assign.ts";
@@ -139,6 +139,16 @@ export interface BoardTask {
   name: string;
   url: string;
   program: string | null;
+  /** A team inside the program, like SUAS */
+  team: string | null;
+  /** Like Structures. Usually one. */
+  subteams: string[];
+  /** Which database it's in, for its statuses and sprints */
+  board: string;
+  /** Finished subtasks, like "1 of 2" */
+  subtasks: string | null;
+  /** The main task's name, if this is a subtask */
+  partOf: string | null;
   status: string;
   deadline: { value: string; hasTime: boolean } | null;
   late: boolean;
@@ -150,7 +160,7 @@ export interface BoardTask {
   current: boolean;
 }
 
-export function boardTask(task: Task, now: Date, timezone: string, _today?: string): BoardTask {
+export function boardTask(task: Task, now: Date, timezone: string): BoardTask {
   const deadline = task.deadline ?? null;
   const daysLeft = daysUntil(task, now, timezone);
   return {
@@ -158,6 +168,11 @@ export function boardTask(task: Task, now: Date, timezone: string, _today?: stri
     name: task.name,
     url: taskUrl(task.id),
     program: task.program ?? null,
+    team: task.team ?? null,
+    subteams: task.subteams,
+    board: task.board,
+    subtasks: task.subtasks ?? null,
+    partOf: task.partOf ?? null,
     status: task.status,
     deadline,
     late: isLate(task, now, timezone),
@@ -167,45 +182,40 @@ export function boardTask(task: Task, now: Date, timezone: string, _today?: stri
   };
 }
 
-export function doneStatus(statuses: StatusOption[]): StatusOption | undefined {
-  return statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
-}
+/** Each database's own statuses, by the board they're for. */
+export const statusLists = (schemas: Schemas): Record<string, StatusOption[]> =>
+  Object.fromEntries(schemas.boards.map((b) => [b.key, b.tasks.statuses]));
 
 export type Scope = "current" | "all";
 
 async function board(notion: Notion, member: RosterEntry, scope: Scope) {
-  const [current, schemas, every] = await Promise.all([
-    notion.currentSprints(),
-    notion.schemas(),
-    scope === "all" ? notion.allSprints() : Promise.resolve([]),
-  ]);
-  const currentIds = new Set(current.map((s) => s.id));
-  const names = new Map([...every, ...current].map((s) => [s.id, s.name]));
+  const [sprints, schemas] = await Promise.all([notion.allSprints(), notion.schemas()]);
+  const current = sprints.filter((s) => s.current);
   const tasks =
-    scope === "all"
-      ? await notion.unfinishedTasks("any", member.notionUserIds)
-      : current.length
-        ? await notion.unfinishedTasks([...currentIds], member.notionUserIds)
-        : null;
-  const newest = every.map((s) => s.id);
-  const pickSprint = (ids: string[]) =>
-    ids.find((id) => currentIds.has(id)) ??
-    ids.filter((id) => names.has(id)).sort((a, b) => newest.indexOf(a) - newest.indexOf(b))[0];
+    scope === "all" || current.length
+      ? await notion.unfinishedTasks(scope === "all" ? "any" : current, member.notionUserIds)
+      : null;
   const now = new Date();
   const today = notion.today(now);
   return {
     member: { name: member.name },
     scope,
-    sprint: current.map((s) => s.name).join(" & ") || null,
-    statuses: schemas.tasks.statuses,
-    doneStatusId: doneStatus(schemas.tasks.statuses)?.id ?? null,
+    sprint: sprintNames(sprintsOf(current, tasks ?? [])),
+    statuses: statusLists(schemas),
     tasks:
-      tasks?.map((task) => ({
-        ...boardTask(task, now, notion.timezone, today),
-        // A task in several sprints shows the current one, else the newest
-        sprint: names.get(pickSprint(task.sprintIds) ?? "") ?? null,
-        current: task.sprintIds.some((id) => currentIds.has(id)),
-      })) ?? null,
+      tasks?.map((task) => {
+        // A task in several sprints shows the current one, else the next, else the latest
+        const sprint = sprints.find((s) => task.sprintIds.includes(s.id));
+        const helping = isHelping(task, member);
+        return {
+          ...boardTask(task, now, notion.timezone),
+          sprint: sprint?.name ?? null,
+          current: !!sprint?.current,
+          /** They're a contributor: someone else is responsible, so they can't change it */
+          helping,
+          owner: helping ? task.assigneeNames.join(", ") || null : null,
+        };
+      }) ?? null,
     today,
     weekEnd: addDays(today, 7),
   };

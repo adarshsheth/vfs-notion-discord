@@ -13,17 +13,23 @@ interface Picker {
   disabled?: boolean;
   mineLabel: string;
   othersLabel: string;
+  /** What this is for, read out by screen readers. Default "Assign to". */
+  label?: string;
+  /** Room for one person: picking someone else replaces them */
+  single?: boolean;
+  /** The first person is responsible, and marked with this, like "RE". Pressing another name puts them first. */
+  lead?: string;
   onChange: (ids: string[]) => void;
 }
 
 /** Type a name, choose from the list: the closest people first, then everyone else. */
-export function peoplePicker({ people, disabled, mineLabel, othersLabel, onChange, ...given }: Picker): HTMLElement {
+export function peoplePicker({ people, disabled, mineLabel, othersLabel, label = "Assign to", single, lead, onChange, ...given }: Picker): HTMLElement {
   let ids = [...given.ids];
   const listId = `people-${pickerCount++}`;
   const input = el("input", {
     type: "text",
     role: "combobox",
-    "aria-label": "Assign to",
+    "aria-label": label,
     "aria-expanded": "false",
     "aria-controls": listId,
     "aria-autocomplete": "list",
@@ -37,12 +43,21 @@ export function peoplePicker({ people, disabled, mineLabel, othersLabel, onChang
 
   const chips = () => {
     box.querySelectorAll(".chip").forEach((chip) => chip.remove());
-    for (const id of ids) {
+    for (const [i, id] of ids.entries()) {
       const name = people.find((p) => p.id === id)!.name;
+      const first = lead && i === 0;
+      const shown =
+        !lead || first
+          ? name
+          : el(
+              "button",
+              { type: "button", class: "swap", disabled, title: `Make ${name} the ${lead}`, "aria-label": `${name} is helping. Make them the ${lead}`, onclick: () => ((ids = [id, ...ids.filter((p) => p !== id)]), update()) },
+              name,
+            );
       const remove = el("button", { type: "button", "aria-label": `Remove ${name}`, disabled, onclick: () => take(id) }, "×");
-      input.before(el("span", { class: "chip" }, name, remove));
+      input.before(el("span", { class: `chip${first ? " lead" : ""}` }, first ? el("b", {}, lead) : null, shown, remove));
     }
-    input.placeholder = ids.length ? "" : "Add people";
+    input.placeholder = ids.length ? "" : single ? "Pick one person" : "Add people";
   };
   const update = () => {
     chips();
@@ -54,7 +69,7 @@ export function peoplePicker({ people, disabled, mineLabel, othersLabel, onChang
     input.focus();
   };
   const add = (person: Person) => {
-    ids.push(person.id);
+    ids = single ? [person.id] : [...ids, person.id];
     input.value = "";
     update();
     close(); // It would cover the rows below. Typing or clicking opens it again.

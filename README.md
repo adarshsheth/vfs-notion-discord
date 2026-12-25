@@ -46,9 +46,14 @@ Each column needs the right type. If yours has a different name, put that name i
 | Database | Column | Type | Needed? |
 |---|---|---|---|
 | **Tasks** | Status | Status | Yes |
-| | Assignee | Person | Yes |
+| | RE | Person. The one person responsible, or responsible engineer. A column called RO or Assignee works too. In Notion, set the column's **Limit** to 1 person | Yes |
+| | Contributors | Person | Optional, people helping. They see the task but can't finish it |
 | | Sprint | Relation to Sprints. Notion adds it when you **Turn on sprints** | Yes |
 | | Program | Select. Each option is a sub-team | For briefs per sub-team |
+| | Supporting | Multi-select, spelled like the programs | Optional, those programs' leads see the task too |
+| | Team | Select | Optional, a team inside a program, like SUAS in VFD |
+| | Subteam | Multi-select or Select | Optional, who does the work, like Structures. Each database has its own list |
+| | Subtasks Done, Part Of | Formulas that give text, like `1 of 2` | Optional, for tasks split into Notion sub-items |
 | | Deadline | Date | Optional, shows due dates and late tasks |
 | | Completed On | Date | Optional, the bot fills it in |
 | | Team Member | Relation to the Discord ID database | Optional, the bot fills it in, for On-Time Rate |
@@ -59,9 +64,11 @@ Each column needs the right type. If yours has a different name, put that name i
 | | Discord Name | Text | Optional, `/linkall` writes each person's Discord name here |
 | | Link Notes | Text | Optional, `/linkall` explains here how each row was matched, or why it wasn't |
 | | Lead | Checkbox | Optional, tick it to let someone assign tasks |
-| **Sprints** | A status with a `Current` option, or a `Dates` date range | Status or Date | Yes |
+| **Sprints** | A `Dates` date range, or a status with a `Current` option | Date or Status | Yes. With dates, the sprint that includes today is the current one |
 
-Every status in Notion's **Complete** group counts as finished.
+Every status in Notion's **Complete** group counts as finished. **For Review** shouldn't be in it.
+
+**A program can have its own database.** VFD and Evair each have their own Tasks and Sprints, listed in `programDatabases` in [`bot.config.ts`](bot.config.ts). They need the same columns, except **Program**. The bot shows everything together, and creates each task where its program keeps them. If it can't open one of them, it carries on without it, and `npm run check` says why.
 
 The VFS databases are already set up this way. They also have a **Deadline Health** formula on Tasks and an **On-Time Rate** formula on the Discord ID database. Both use Completed On and Team Member.
 
@@ -185,10 +192,11 @@ The bot checks this on every request, so removing the role or the tick takes eff
 
 ## Program view
 
-The **Program** tab in Deep View shows leads every task in their programs, and lets them change its people, deadline, status and sprint. [The guide](docs/howto.md#8-for-leads-see-your-whole-program) explains how to use it. Behind the scenes:
+The **Program** tab in Deep View shows leads every task in their programs, and lets them change who's responsible, who's helping, its deadline, status and sprint. [The guide](docs/howto.md#8-for-leads-see-your-whole-program) explains how to use it. Behind the scenes:
 
 - A lead sees the programs their Discord roles put them in, the same way the Assign tab does. If someone is an ordinary member of a second program, they can see and change that program's tasks too.
 - Roles in `leads.allPrograms` in [`bot.config.ts`](bot.config.ts) see every program, and tasks with no program.
+- Tasks another program marked as **Supporting** theirs show up too, but only to look at.
 - A lead with no matching role sees no tasks, even if **Lead** is ticked in Notion.
 - The bot checks the task's program on every change. **Undo** works for 10 minutes.
 - **Show finished** covers the current sprint, or the last 30 days under **All sprints**.
@@ -210,6 +218,7 @@ If an update adds or changes a slash command, the bot registers it in your serve
 | Add or change a weekly brief | Edit `briefs` in `bot.config.ts`, then push |
 | Rename a Notion column | Rename it in the `notion` section of `bot.config.ts` too, then push |
 | Add a program | Add the option to **Program** in Notion, and a brief for it in `bot.config.ts` |
+| Give a program its own database | Copy the VFD Tasks and Sprints databases, connect them to the bot, then add them to `programDatabases` in `bot.config.ts` |
 | Move the dashboard | `/deploydashboard` in the new channel, then delete the old message |
 | Check for problems | `npm run check` (needs `.env`) |
 | Watch errors live | `npm run logs`, or the Worker's **Logs** tab in Cloudflare |
@@ -221,12 +230,12 @@ If an update adds or changes a slash command, the bot registers it in your serve
 - Every 15 minutes the Worker:
   - posts any brief whose time falls in the last 15 minutes,
   - fills in **Completed On** for tasks finished in Notion itself, and clears it for reopened tasks,
-  - fills in **Team Member** from **Assignee**.
+  - fills in **Team Member** from **RE**.
 
-  It makes at most 35 changes per run because of Cloudflare's free-plan limit, so a big backlog catches up over a few runs. It doesn't update **Team Member** when a task is reassigned. Change that by hand.
+  It makes at most 22 changes per run because of Cloudflare's free-plan limit, so a big backlog catches up over a few runs. It doesn't update **Team Member** when a task is reassigned. Change that by hand.
 - The task card shows 7 tasks per page, because Discord allows 40 buttons, menus and text blocks per message. Use ◀ ▶ for more. **Mark several done** lists the tasks on the current page, up to Discord's limit of 10 checkboxes.
-- Deep View is a static page in `web/`, built into `public/` before every deploy and served by Cloudflare for free. It asks the Worker's API under `/deep/api/` for your tasks, and changes at most 15 tasks per request, sending more in turns.
-- Briefs and task lists only include tasks in the sprint marked **Current**. A brief's "finished" list includes any task with a recent **Completed On** date.
+- Deep View is a static page in `web/`, built into `public/` before every deploy and served by Cloudflare for free. It asks the Worker's API under `/deep/api/` for your tasks, and changes at most 15 tasks per request (10 in the Program tab), sending more in turns.
+- Briefs and task lists only include tasks in the current sprint: the one whose dates include today, or the one marked **Current** if none do. A brief's "finished" list includes any task with a recent **Completed On** date.
 - The free plan allows 100,000 requests a day, shared with any other Workers on the account. This bot uses a few per click, and about 100 a day on its own.
 - Commands only exist in your server, and the Worker ignores clicks from anywhere else.
 

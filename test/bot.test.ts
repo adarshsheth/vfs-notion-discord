@@ -8,14 +8,14 @@ import { cardTasks, checkedTasks, PAGE_SIZE, tasksCard } from "../src/dashboard.
 import { nameKey, planLinks, toGuildMember } from "../src/linkall.ts";
 import { makeLinkToken, readLinkToken } from "../src/deep.ts";
 import { programsOf, roleMatches } from "../src/assign.ts";
-import { parseDate, parseLine, parseList } from "../src/parse.ts";
+import { parseDate, parseLine, parseList, programWith } from "../src/parse.ts";
 import { bulkAddForm } from "../src/quickadd.ts";
 import { COMMANDS, commandsSignature } from "../src/commands.ts";
 import worker, { onSchedule } from "../src/index.ts";
 import { Notion, isLate, type Task } from "../src/notion.ts";
 import { sync } from "../src/sync.ts";
 import { findWorkerUrl, ownershipMessage, parseWhoami, subdomainSignupLink } from "../scripts/setup.ts";
-import { FakeNotion, ROSTER_DB, TASKS_DB, rosterPage, taskPage } from "./fakes.ts";
+import { FakeNotion, ROSTER_DB, TASKS_DB, VFD_DB, rosterPage, taskPage, vfdPage } from "./fakes.ts";
 
 const TZ = settings.timezone;
 const ROLES = [
@@ -99,6 +99,9 @@ async function send(interaction: object, sign = true) {
 }
 
 const lastEdit = () => [...discordCalls].reverse().find((c) => c.path.endsWith("/messages/@original"))?.body;
+const parts = (message: any): any[] =>
+  (message.components ?? []).flatMap((c: any) => [c, ...parts(c), ...(c.accessory ? [c.accessory] : [])]);
+const texts = (message: any) => parts(message).filter((c) => c.type === 10).map((c) => c.content).join("\n");
 
 describe("Discord requests", () => {
   it("answers Discord's ping and rejects unsigned requests", async () => {
@@ -112,10 +115,6 @@ describe("Discord requests", () => {
   });
 
   /** Everything inside a card, flattened, so tests can find parts by type. */
-  const parts = (message: any): any[] =>
-    (message.components ?? []).flatMap((c: any) => [c, ...parts(c), ...(c.accessory ? [c.accessory] : [])]);
-  const texts = (message: any) => parts(message).filter((c) => c.type === 10).map((c) => c.content).join("\n");
-
   it("shows a member their task card, then updates tasks", async () => {
     const first = await send({ type: 3, data: { custom_id: "taskbot:view" } });
     expect(first.json).toEqual({ type: 5, data: { flags: 64 } });
@@ -169,11 +168,12 @@ describe("Discord requests", () => {
   it("pages long lists and stays inside Discord's limits", () => {
     const tasks: Task[] = Array.from({ length: 20 }, (_, i) => ({
       id: `t${i}`, name: "*_[x]".repeat(40), status: "To Do", program: "Uplift",
-      deadline: { value: "2020-01-01", hasTime: false }, assigneeIds: [], assigneeNames: [], sprintIds: [],
+      deadline: { value: "2020-01-01", hasTime: false }, assigneeIds: ["u1"], assigneeNames: [], contributorIds: [], supporting: [], subteams: [], board: "main", sprintIds: [],
     }));
     const statuses = [{ id: "s1", name: "To Do", isDone: false }];
-    const member = { pageId: "r", name: "Sam", notionUserIds: [], discordId: "42", discordName: "", linkNotes: "" };
-    const message = tasksCard(member, [{ id: "s", name: "Sprint 4" }], tasks, statuses, new Date(), TZ, { page: 2, selectedId: "t17", notice: "x".repeat(2000) });
+    const sprint = { id: "s", name: "Sprint 4", board: "main", current: true };
+    const member = { pageId: "r", name: "Sam", notionUserIds: ["u1"], discordId: "42", discordName: "", linkNotes: "" };
+    const message = tasksCard(member, [sprint], tasks, () => statuses, new Date(), TZ, { page: 2, selectedId: "t17", notice: "x".repeat(2000) });
     expect(parts(message).length).toBeLessThanOrEqual(40);
     expect(texts(message).length).toBeLessThanOrEqual(4000);
     expect(texts(message)).toMatch(/page 3 of 3/);
@@ -187,7 +187,7 @@ describe("Discord requests", () => {
     const mixed: Task[] = [-3, -1, 2, 5, 20, 30, null, null, null, null].map((days, i) => ({
       ...tasks[0], id: `m${i}`, deadline: due(days),
     }));
-    const busiest = tasksCard(member, [{ id: "s", name: "Sprint 4" }], mixed, statuses, now, TZ, { page: 0, selectedId: "m0", notice: "x" });
+    const busiest = tasksCard(member, [sprint], mixed, () => statuses, now, TZ, { page: 0, selectedId: "m0", notice: "x" });
     expect(texts(busiest)).toMatch(/Late[\s\S]*Due this week[\s\S]*Later[\s\S]*No deadline/);
     expect(parts(busiest).length).toBeLessThanOrEqual(40);
   });
@@ -251,7 +251,7 @@ describe("Notion", () => {
     const member = (await n.findMember("42"))!;
     const tasks = await n.openTasks(member);
     expect(tasks).toBeNull();
-    expect(tasksCard(member, [], tasks, [], new Date(), TZ).components[0].components[0].content).toMatch(/no current sprint/);
+    expect(tasksCard(member, [], tasks, () => [], new Date(), TZ).components[0].components[0].content).toMatch(/no current sprint/);
   });
 
   it("finds a current sprint by dates when there's no sprint status", async () => {
@@ -260,7 +260,7 @@ describe("Notion", () => {
       { id: "old", properties: { Dates: { date: { start: "2020-01-01", end: "2020-01-14" } } } },
       { id: "now", properties: { Dates: { date: { start: "2020-01-01", end: "2999-01-01" } } } },
     ];
-    expect(await notion().currentSprintIds()).toEqual(["now"]);
+    expect((await notion().currentSprints()).map((s) => s.id)).toEqual(["now"]);
   });
 
   it("treats a task due today as not late yet", () => {
@@ -272,6 +272,9 @@ describe("Notion", () => {
       deadline: { value, hasTime: false },
       assigneeIds: [],
       assigneeNames: [],
+      contributorIds: [],
+      supporting: [], subteams: [],
+      board: "main",
       sprintIds: [],
     });
     expect(isLate(due("2026-01-05"), now, TZ)).toBe(false);
@@ -281,7 +284,7 @@ describe("Notion", () => {
   it("names every missing property", async () => {
     delete fake.sources.tasks.Assignee;
     delete fake.sources.tasks.Sprint;
-    await expect(notion().schemas()).rejects.toThrow(/Assignee.*Sprint/);
+    await expect(notion().schemas()).rejects.toThrow(/RE.*Sprint/);
   });
 });
 
@@ -575,7 +578,7 @@ describe("Deep View", () => {
     expect(status).toBe(200);
     expect(json.member.name).toBe("Sam");
     expect(json.sprint).toBe("Sprint 4");
-    expect(json.doneStatusId).toBe("s3");
+    expect(json.statuses.main.map((s: any) => [s.id, s.isDone])).toEqual([["s1", false], ["s2", false], ["s3", true], ["s4", true]]);
     expect(json.tasks.map((t: any) => [t.id, t.late])).toEqual([["t-late", true], ["t-soon", false], ["t-none", false]]);
     expect(json.tasks[0].url).toBe("https://www.notion.so/tlate");
 
@@ -639,13 +642,13 @@ describe("Deep View", () => {
       { user: { id: "44" }, roles: ["101", "102"] },
     ];
     const { json } = await call("assign", `Link ${await makeLinkToken(env, "42")}`);
-    expect(json.programs).toEqual([{ name: "Uplift", mine: true }, { name: "A3M", mine: false }]);
+    expect(json.programs).toMatchObject([{ name: "Uplift", mine: true, board: "main" }, { name: "A3M", mine: false, board: "main" }]);
     expect(json.people.map((p: any) => [p.name, p.programs, p.mine])).toEqual([
       ["Alex", ["A3M"], false],
       ["Priya", ["Uplift", "A3M"], true],
       ["Sam", ["Uplift"], true],
     ]);
-    expect(json.sprints).toEqual([{ id: "sprint-now", name: "Sprint 4", current: true }]);
+    expect(json.sprints).toEqual([{ id: "sprint-now", name: "Sprint 4", board: "main", current: true }]);
   });
 
   it("creates tasks, keeps going past bad ones, and undoes only its own", async () => {
@@ -729,7 +732,7 @@ describe("Deep View", () => {
     it("changes other people's tasks, but not another program's, and undoes it", async () => {
       fake.rows.roster[0].properties.Lead = { type: "checkbox", checkbox: true };
       as(UPLIFT);
-      const { json } = await call("edit", link, { taskIds: ["t-alex", "t-a3m"], change: { statusId: "s3", deadline: "2030-01-08", people: ["r1"], sprintId: null } });
+      const { json } = await call("edit", link, { taskIds: ["t-alex", "t-a3m"], change: { statusId: "s3", deadline: "2030-01-08", owner: "r1", sprintId: null } });
       expect(json.changed).toEqual(["t-alex"]);
       expect(json.problems).toEqual(['"Other program" isn\'t in one of your programs.']);
       expect(fake.updates()).toEqual([
@@ -759,16 +762,196 @@ describe("Deep View", () => {
 
     it("refuses changes that make no sense, and pages that aren't tasks", async () => {
       as(LEADERSHIP);
-      for (const change of [{}, { statusId: "s9" }, { deadline: "2026-02-31" }, { sprintId: "old" }, { people: ["r9"] }]) {
+      for (const change of [{}, { statusId: "s9" }, { deadline: "2026-02-31" }, { sprintId: "old" }, { owner: "r9" }, { helpers: ["r9"] }]) {
         expect((await call("edit", link, { taskIds: ["t-mine"], change })).status).toBe(400);
       }
       expect((await call("edit", link, { taskIds: Array.from({ length: 16 }, (_, i) => `t${i}`), change: { statusId: "s2" } })).status).toBe(400);
       fake.rows.tasks.push({ ...taskPage("elsewhere", "Private"), parent: { data_source_id: "roster" } } as any);
       expect((await call("edit", link, { taskIds: ["elsewhere"], change: { statusId: "s2" } })).json.changed).toEqual([]);
       expect(fake.updates()).toEqual([]);
-      // Someone outside the Discord ID database stays on the task
-      await call("edit", link, { taskIds: ["t-a3m"], change: { people: ["r2"] } });
-      expect(fake.updates()[0][1].Assignee).toEqual({ people: [{ id: "u9" }, { id: "u2" }] });
+      // One person is responsible, so a new one replaces whoever was
+      await call("edit", link, { taskIds: ["t-a3m"], change: { owner: "r2" } });
+      expect(fake.updates()[0][1].Assignee).toEqual({ people: [{ id: "u2" }] });
+    });
+  });
+
+  describe("a program with its own database", () => {
+    const original = settings.programDatabases;
+    let link: string;
+    beforeEach(async () => {
+      settings.programDatabases = [{ program: "VFD", database: VFD_DB }];
+      link = `Link ${await makeLinkToken(env, "42")}`;
+      fake.rows.tasks = [taskPage("t-main", "Main task")];
+      fake.addVfd([
+        vfdPage("v-own", "Wing report", { team: "SUAS", subteam: "Structures", subtasks: "1 of 2" }),
+        vfdPage("v-help", "Someone's task", { re: "u2", helpers: ["u1", "u9"], supporting: ["Uplift"] }),
+        vfdPage("v-other", "Not mine", { re: "u2", partOf: "Wing report", status: "For Review" }),
+        vfdPage("v-next", "Next sprint", { sprints: ["vfd-next"] }),
+        vfdPage("v-done", "Finished", { status: "Done", completedOn: "2026-01-01" }),
+      ]);
+    });
+    afterEach(() => {
+      settings.programDatabases = original;
+    });
+    const as = (...roles: string[]) => {
+      fake.rows.roster[0].properties.Lead = { type: "checkbox", checkbox: true };
+      guildMembers = [{ user: { id: "42" }, roles }];
+    };
+    const tasksOf = (json: any) => json.tasks.map((t: any) => t.id);
+
+    it("carries on without a database it can't open, and says so", async () => {
+      settings.programDatabases = [{ program: "VFD", database: "d".repeat(32) }];
+      const { boards, unusable, programs } = await notion().schemas();
+      expect(boards.map((b) => b.key)).toEqual(["main"]);
+      expect(programs).toEqual(["Uplift", "A3M"]);
+      expect(unusable).toEqual([{ program: "VFD", reason: expect.stringMatching(/can't see the VFD Tasks database/) }]);
+      expect(tasksOf((await call("board", link)).json)).toEqual(["t-main"]);
+    });
+
+    it("finds the responsible person's column under any of its names", async () => {
+      fake.sources.tasks.RO = fake.sources.tasks.Assignee;
+      delete fake.sources.tasks.Assignee;
+      fake.sources.tasks.Contributors = { type: "people" };
+      const { boards } = await notion().schemas();
+      expect(boards.map((b) => [b.tasks.assignee, b.tasks.contributors])).toEqual([["RO", "Contributors"], ["RE", "Contributors"]]);
+    });
+
+    it("mixes both databases on one board, with each one's own sprints and statuses", async () => {
+      const { json } = await call("board", link);
+      expect(tasksOf(json).sort()).toEqual(["t-main", "v-help", "v-own"]);
+      expect(json.sprint).toBe("Sprint 4 & Winter break");
+      expect(json.statuses.VFD.map((s: any) => s.name)).toEqual(["To Do", "In Progress", "Blocked", "For Review", "Done"]);
+      const find = (id: string) => json.tasks.find((t: any) => t.id === id);
+      expect(find("v-own")).toMatchObject({ program: "VFD", team: "SUAS", subteams: ["Structures"], subtasks: "1 of 2", board: "VFD", helping: false, current: true });
+      expect(find("v-help")).toMatchObject({ helping: true });
+      expect(tasksOf((await call("board?scope=all", link)).json)).toContain("v-next");
+      // Someone with tasks in one place isn't told about the other's sprint
+      fake.rows.vfd = [];
+      expect((await call("board", link)).json.sprint).toBe("Sprint 4");
+    });
+
+    it("lets helpers see a task but not finish it, and matches statuses by name", async () => {
+      const { json } = await call("set", link, { taskIds: ["t-main", "v-own", "v-help", "v-other"], statusId: "s3" });
+      expect(json.changed).toEqual(["t-main", "v-own"]);
+      expect(json.problems).toEqual([expect.stringMatching(/helping on "Someone's task"/), expect.stringMatching(/isn't assigned to you/)]);
+      expect(fake.updates().map(([, p]) => p.Status)).toEqual([{ status: { id: "s3" } }, { status: { id: "v5" } }]);
+      const blocked = await call("set", link, { taskIds: ["t-main"], statusId: "v3" });
+      expect(blocked.json.problems[0]).toMatch(/can't have that status/);
+
+      await send({ type: 3, data: { custom_id: "taskbot:view" } });
+      const card = lastEdit();
+      expect(cardTasks(card).map((t) => t.id).sort()).toEqual(["t-main", "v-own"]);
+      expect(texts(card)).toMatch(/Someone's task[\s\S]*\*\*Helping\*\*/);
+      expect(texts(card)).toMatch(/VFD SUAS  ·  Structures  ·  To Do  ·  1 of 2 subtasks done/);
+      // Discord refuses a menu with no options
+      fake.rows.tasks = [];
+      fake.rows.vfd = [vfdPage("v-help", "Someone's task", { re: "u2", helpers: ["u1"] })];
+      await send({ type: 3, data: { custom_id: "taskbot:view" } });
+      expect(parts(lastEdit()).filter((c) => c.type === 3)).toEqual([]);
+    });
+
+    it("shows supported tasks to the other program's leads, to look at only", async () => {
+      as("101"); // Uplift
+      const { json } = await call("program", link);
+      expect(json.sprint).toBe("Sprint 4");
+      expect(json.tasks.map((t: any) => [t.id, t.viewOnly])).toEqual([["t-main", false], ["v-help", true]]);
+      expect(json.tasks[1]).toMatchObject({ people: [{ id: "r2", name: "Alex" }], helpers: [{ id: "r1", name: "Sam" }, { id: null, name: "Unknown person" }], supports: ["Uplift"] });
+      const edit = await call("edit", link, { taskIds: ["v-help", "v-other"], change: { statusId: "v5" } });
+      expect(edit.json.changed).toEqual([]);
+
+      as("100"); // Leadership sees everything, and For Review isn't finished
+      expect(tasksOf((await call("program", link)).json)).toEqual(["t-main", "v-own", "v-help", "v-other"]);
+      expect(tasksOf((await call("program?finished=1", link)).json)).toContain("v-done");
+    });
+
+    it("changes who is responsible and who helps, and undoes it", async () => {
+      as("100");
+      const { json } = await call("edit", link, { taskIds: ["v-help"], change: { owner: "r1" } });
+      expect(fake.updates()).toEqual([
+        ["pages/v-help", { RE: { people: [{ id: "u1" }] }, "Team Member": { relation: [{ id: "r1" }] }, Contributors: { people: [{ id: "u9" }] } }],
+      ]);
+      fake.requests = [];
+      await call("restore", link, { undo: json.undo });
+      expect(fake.updates()[0][1]).toEqual({ RE: { people: [{ id: "u2" }] }, "Team Member": { relation: [] }, Contributors: { people: [{ id: "u1" }, { id: "u9" }] } });
+      fake.requests = [];
+      await call("edit", link, { taskIds: ["v-own"], change: { helpers: ["r2"] } });
+      expect(fake.updates()).toEqual([["pages/v-own", { Contributors: { people: [{ id: "u2" }] } }]]);
+
+      const mixed = await call("edit", link, { taskIds: ["t-main", "v-own"], change: { statusId: "v3", sprintId: "vfd-next" } });
+      expect(mixed.json.changed).toEqual(["v-own"]);
+      expect(mixed.json.problems).toEqual(['"Main task" can\'t be Blocked: Uplift doesn\'t use that status.']);
+    });
+
+    it("creates tasks where the program keeps them, first person responsible", async () => {
+      as("100");
+      const task = { name: "New", people: ["r2", "r1"], program: "VFD/VPP", subteam: "Structures", sprintId: "vfd-now", deadline: "2030-01-08" };
+      const { json } = await call("create", link, { tasks: [task, { ...task, program: "VFD/Nope" }, { ...task, sprintId: "sprint-now" }, { ...task, subteam: "Sales" }] });
+      expect(json.problems[2].error).toMatch(/"Sales" isn't one of VFD's subteams/);
+      expect(json.created.map((c: any) => c.index)).toEqual([0]);
+      expect(json.problems[1].error).toMatch(/isn't one of VFD's sprints/);
+      expect(fake.last("POST", "pages").parent.data_source_id).toBe("vfd");
+      expect(fake.created()[0]).toEqual({
+        Name: { title: [{ text: { content: "New" } }] },
+        RE: { people: [{ id: "u2" }] },
+        Contributors: { people: [{ id: "u1" }] },
+        Team: { select: { name: "VPP" } },
+        Subteam: { multi_select: [{ name: "Structures" }] },
+        Status: { status: { id: "v1" } },
+        Sprint: { relation: [{ id: "vfd-now" }] },
+        Deadline: { date: { start: "2030-01-08" } },
+        "Team Member": { relation: [{ id: "r2" }] },
+        "Assigned By": { rich_text: [{ text: { content: "Sam" } }] },
+      });
+      const { json: options } = await call("assign", link);
+      expect(options.programs[2]).toMatchObject({ name: "VFD", board: "VFD", teams: ["SUAS", "VPP"], owner: "RE" });
+      expect(options.sprints.map((s: any) => s.id)).toEqual(["sprint-now", "vfd-now", "vfd-next", "vfd-old"]);
+      expect(parseLine("Sand spar @alex #suas fri", [], ["VFD", "VFD/SUAS"], "2026-01-05")).toMatchObject({ program: "VFD/SUAS" });
+      const { subteams } = options.programs[2];
+      const tagged = (text: string) => parseLine(text, [], ["VFD", "VFD/SUAS"], "2026-01-05", subteams);
+      expect(tagged("Solder ESCs #suas #a&p fri")).toMatchObject({ name: "Solder ESCs", program: "VFD/SUAS", subteam: "Avionics & Propulsion" });
+      expect(tagged("Tune detector #AFS")?.subteam).toBe("Autonomous Flight Software");
+      expect(tagged("Sand spar #struct")?.subteam).toBe("Structures");
+      expect(tagged("Sand spar #av")).toMatchObject({ name: "Sand spar #av" });
+      expect(programWith("Structures", "", options.programs)).toBe("VFD");
+      expect(programWith("Structures", "VFD/SUAS", options.programs)).toBe("VFD/SUAS");
+      expect(programWith(undefined, "Uplift", options.programs)).toBe("Uplift");
+    });
+
+    it("syncs both databases and briefs each on its own sprint", async () => {
+      fake.rows.vfd = [vfdPage("v1", "Done in Notion", { status: "Done", re: "" }), vfdPage("v2", "Assigned", { re: "u2" })];
+      fake.rows.tasks = [];
+      expect(await sync(notion())).toEqual({ completed: 1, reopened: 0, linked: 1 });
+      expect(fake.updates()).toEqual([
+        ["pages/v1", { "Completed On": { date: { start: todayIn(TZ) } } }],
+        ["pages/v2", { "Team Member": { relation: [{ id: "r2" }] } }],
+      ]);
+      const brief: Brief = { name: "VFD", programs: ["VFD"], channel: "", days: ["Monday"], time: "09:00" };
+      const message = briefMessage(brief, await loadBriefData(notion(), [brief]), new Date(), TZ);
+      expect(message.embeds[0].description).toBe("**Winter break** · 1 open · 0 late");
+    });
+
+    it("stays inside Cloudflare's 50 requests a run", async () => {
+      as("100");
+      const count = async (work: () => Promise<unknown>) => {
+        env = { ...env }; // A new Worker, with nothing remembered
+        let calls = 0;
+        const real = fetch;
+        vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => (calls++, real(...args)));
+        await work();
+        vi.stubGlobal("fetch", real);
+        return calls;
+      };
+      // Two programs with their own database, as in bot.config.ts
+      settings.programDatabases = [{ program: "VFD", database: VFD_DB }, { program: "Evair", database: VFD_DB }];
+      fake.onePage = true;
+      const many = Array.from({ length: 40 }, (_, i) => taskPage(`m${i}`, `Task ${i}`, { status: "Done" }));
+      fake.rows.tasks = many;
+      const ids = many.map((t) => t.id);
+      expect(await count(() => call("edit", link, { taskIds: ids.slice(0, 10), change: { statusId: "s1", owner: "r1", sprintId: "sprint-now" } }))).toBeLessThanOrEqual(48);
+      expect(await count(() => call("set", link, { taskIds: ids.slice(0, 15), statusId: "s1" }))).toBeLessThanOrEqual(48);
+      expect(await count(() => call("create", link, { tasks: Array(15).fill({ name: "x", program: "VFD" }) }))).toBeLessThanOrEqual(48);
+      expect(await count(() => call("program?finished=1", link))).toBeLessThanOrEqual(48);
+      expect(await count(() => onSchedule(env, new Date()))).toBeLessThanOrEqual(50);
     });
   });
 

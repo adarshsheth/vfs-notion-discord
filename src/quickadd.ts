@@ -1,13 +1,13 @@
 /** /quickadd and /bulkadd: leads create tasks without leaving the chat. */
 
-import { assignOptions, choicesFor, createTasks, leadStatus, MAX_NEW_TASKS } from "./assign.ts";
+import { assignOptions, choicesFor, createTasks, leadStatus, MAX_NEW_TASKS, programChoices, subteamChoices } from "./assign.ts";
 import type { AssignOptions } from "./assign.ts";
 import { UserError } from "./config.ts";
 import type { Env } from "./config.ts";
 import { escapeMarkdown, linkText, shorten } from "./dashboard.ts";
-import { taskUrl } from "./notion.ts";
+import { MAIN, taskUrl } from "./notion.ts";
 import type { Notion } from "./notion.ts";
-import { matchPeople, parseDate, parseList, pickPerson, plain } from "./parse.ts";
+import { matchPeople, parseDate, parseList, pickPerson, pickSubteam, plain, programWith } from "./parse.ts";
 
 export const BULK_ADD_FORM = "taskbot:bulkadd";
 const UNDO = "taskbot:undo:";
@@ -18,6 +18,7 @@ interface NewTaskInput {
   name: string;
   people: string[];
   program: string;
+  subteam?: string;
   sprintId: string;
   deadline: string;
 }
@@ -34,8 +35,13 @@ async function leadContext(notion: Notion, env: Env, discordId: string) {
     entry,
     options,
     program: mine.length === 1 ? mine[0].name : "",
-    sprintId: options.sprints.find((s) => s.current)?.id ?? "",
   };
+}
+
+/** The current sprint where this program's tasks are kept. */
+function currentSprint(program: string, options: AssignOptions): string {
+  const board = options.programs.find((p) => p.name === program.split("/")[0])?.board ?? MAIN;
+  return options.sprints.find((s) => s.current && s.board === board)?.id ?? "";
 }
 
 function readDate(text: string, today: string): string {
@@ -45,11 +51,20 @@ function readDate(text: string, today: string): string {
 }
 
 function readProgram(text: string, options: AssignOptions): string {
-  const program = options.programs.find((p) => plain(p.name) === plain(text));
+  const choices = programChoices(options.programs);
+  const program =
+    choices.find((p) => plain(p) === plain(text)) ?? choices.find((p) => plain(p.split("/").at(-1)!) === plain(text));
   if (!program) {
     throw new UserError(`"${shorten(text, 40)}" isn't a program. Pick one of: ${options.programs.map((p) => p.name).join(", ")}.`);
   }
-  return program.name;
+  return program;
+}
+
+function readSubteam(text: string, options: AssignOptions): string {
+  const choices = subteamChoices(options.programs);
+  const subteam = pickSubteam(text, choices);
+  if (!subteam) throw new UserError(`"${shorten(text, 40)}" isn't a subteam.${choices.length ? ` Pick one of: ${choices.join(", ")}.` : ""}`);
+  return subteam;
 }
 
 /** The private message after creating tasks. The links double as the list of what Undo removes. */
@@ -60,7 +75,8 @@ async function createAndReport(notion: Notion, context: Awaited<ReturnType<typeo
     const task = tasks[index];
     const details = [
       task.people.map((p) => options.people.find((x) => x.id === p)?.name).join(", ") || "Not assigned",
-      task.program,
+      task.program.replace("/", ": "),
+      task.subteam,
       task.deadline && `due ${task.deadline}`,
     ].filter(Boolean);
     return `[${linkText(shorten(task.name, 70))}](${taskUrl(id)})\n-# ${escapeMarkdown(shorten(details.join(", "), 60))}`;
@@ -98,6 +114,9 @@ export async function quickAdd(notion: Notion, env: Env, discordId: string, give
       if (person === "several") throw new UserError(`More than one person matches "${shorten(value, 40)}". Pick a name from the list that pops up.`);
       return person.id;
     });
+  const subteam = given.subteam ? readSubteam(given.subteam, options) : undefined;
+  // A program they typed stays, so a subteam it doesn't have is an error and not a surprise
+  const program = given.program ? readProgram(given.program, options) : programWith(subteam, context.program, options.programs);
   return createAndReport(
     notion,
     context,
@@ -105,8 +124,9 @@ export async function quickAdd(notion: Notion, env: Env, discordId: string, give
       {
         name: given.task ?? "",
         people,
-        program: given.program ? readProgram(given.program, options) : context.program,
-        sprintId: context.sprintId,
+        program,
+        subteam,
+        sprintId: currentSprint(program, options),
         deadline: given.deadline ? readDate(given.deadline, options.today) : "",
       },
     ],
@@ -126,7 +146,7 @@ export function bulkAddForm() {
     custom_id: BULK_ADD_FORM,
     title: "Add several tasks",
     components: [
-      field("list", `One task per line, up to ${MAX_NEW_TASKS}`, "@name for people, #program, and a date at the end.", {
+      field("list", `One task per line, up to ${MAX_NEW_TASKS}`, "@name for people, RE first. #program or #subteam. A date at the end.", {
         style: 2,
         required: true,
         max_length: 3000,
@@ -155,7 +175,7 @@ export async function bulkAdd(notion: Notion, env: Env, discordId: string, form:
   try {
     const context = await leadContext(notion, env, discordId);
     const { options } = context;
-    const lines = parseList(form.list ?? "", options.people, options.programs.map((p) => p.name), options.today);
+    const lines = parseList(form.list ?? "", options.people, programChoices(options.programs), options.today, subteamChoices(options.programs));
     if (!lines.length) throw new UserError("There were no tasks in that list.");
     if (lines.length > MAX_NEW_TASKS) {
       throw new UserError(`That's ${lines.length} tasks, and this takes ${MAX_NEW_TASKS} at a time. The Assign tab in \`/deepview\` has no limit.`);
@@ -167,13 +187,17 @@ export async function bulkAdd(notion: Notion, env: Env, discordId: string, form:
     return await createAndReport(
       notion,
       context,
-      clear.map((line) => ({
-        name: line.name,
-        people: line.people,
-        program: line.program ?? program,
-        sprintId: context.sprintId,
-        deadline: line.deadline ?? deadline,
-      })),
+      clear.map((line) => {
+        const where = line.program ?? programWith(line.subteam, program, options.programs);
+        return {
+          name: line.name,
+          people: line.people,
+          program: where,
+          subteam: line.subteam,
+          sprintId: currentSprint(where, options),
+          deadline: line.deadline ?? deadline,
+        };
+      }),
       lines.filter((line) => line.notes.length).map((line) => `${line.name}: ${line.notes.join(". ")}`),
     );
   } catch (error) {
@@ -189,11 +213,17 @@ export async function quickAddChoices(notion: Notion, env: Env, member: any, fie
   const options = await choicesFor(notion, env, member);
   if (!options) return []; // Not a lead
   if (field === "program") {
-    return options.programs
-      .filter((p) => plain(p.name).includes(plain(typed)))
+    return [...options.programs]
       .sort((a, b) => Number(b.mine) - Number(a.mine))
+      .flatMap((p) => programChoices([p]).map((value) => ({ name: value.replace("/", ": ") + (p.mine && value === p.name ? " (your program)" : ""), value })))
+      .filter((choice) => plain(choice.value).includes(plain(typed)))
+      .slice(0, 25);
+  }
+  if (field === "subteam") {
+    return subteamChoices([...options.programs].sort((a, b) => Number(b.mine) - Number(a.mine)))
+      .filter((name) => plain(name).includes(plain(typed)) || pickSubteam(typed, [name]))
       .slice(0, 25)
-      .map((p) => ({ name: p.mine ? `${p.name} (your program)` : p.name, value: p.name }));
+      .map((name) => ({ name, value: name }));
   }
   const found = matchPeople(typed, options.people);
   return [...found.filter((p) => p.mine), ...found.filter((p) => !p.mine)].slice(0, 25).map((p) => ({

@@ -104,6 +104,8 @@
       .program { color: var(--quiet); font-size: 13.5px; display: flex; flex-direction: column; line-height: 1.35; }
       .program .spr { color: var(--faint); font-size: 12.5px; }
       .program .spr.now { color: var(--accent); }
+      .small .helping { color: var(--accent); }
+      .status select:disabled { cursor: default; opacity: 0.65; }
       .due { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.35; }
       .due .when { color: var(--ink); }
       .due .rel { color: var(--quiet); font-size: 12.5px; }
@@ -144,7 +146,7 @@
         background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
       }
       .bar.enter { animation: rise 0.18s ease-out; }
-      .bar .picked { flex: 1; font-weight: 500; }
+      .bar .picked { flex: 1; font-weight: 500; white-space: nowrap; }
       .bar .clear { border: none; background: none; color: var(--quiet); padding: 6px 8px; }
       .bar .clear:hover { color: var(--ink); }
       .bar select { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; }
@@ -199,7 +201,7 @@
       .free p { margin: 6px 0 0; }
 
       /* Its board: a column per status, with cards to drag */
-      .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(236px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+      .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(192px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
       .column { display: flex; flex-direction: column; gap: 8px; min-height: 260px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
       .column.over { border-color: var(--accent); background: var(--accent-tint); }
       .column h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 4px 4px; font-size: 14.5px; font-weight: 600; }
@@ -249,15 +251,15 @@
       .defaults .plain { margin-left: auto; height: 37px; }
       select option, select optgroup { background: var(--raised); color: var(--ink); }
       .sheet { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-      .draft, .draft-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 290px) 112px 136px 118px 28px; gap: 10px; padding: 8px 12px 8px 20px; }
+      .draft, .draft-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px) 138px 136px 118px 28px; gap: 10px; padding: 8px 12px 8px 20px; }
       .draft-head { color: var(--quiet); font-size: 13px; padding-top: 11px; padding-bottom: 11px; }
       .draft-head span:nth-child(n + 2) { padding-left: 9px; }
       .draft { align-items: start; border-top: 1px solid var(--line-soft); }
-      .draft > select, .draft > input, .task-name, .people {
+      .draft select:not(.share), .draft > input, .task-name, .people {
         width: 100%; min-height: 34px; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 0 8px;
       }
-      .draft > select, .draft > input { font-size: 13.5px; color: var(--quiet); }
-      .draft > select:hover, .draft > input:hover, .people:hover { border-color: var(--line); }
+      .draft select:not(.share), .draft > input { font-size: 13.5px; color: var(--quiet); }
+      .draft select:not(.share):hover, .draft > input:hover, .people:hover { border-color: var(--line); }
       .draft .unset:not(:focus) { color: var(--faint); }
       .task-name { font-weight: 500; padding-left: 0; }
       .task-name:focus { outline: none; }
@@ -273,6 +275,9 @@
       .chip button { border: none; background: none; color: var(--quiet); padding: 0 6px; line-height: 20px; }
       .chip button:hover { color: var(--ink); }
       .in-discord .chip { background: var(--line); }
+      .chip b { margin-right: 6px; color: var(--accent); font-weight: 600; font-size: 12.5px; }
+      .chip .swap { color: var(--ink); padding: 0; text-align: left; }
+      .chip .swap:hover { text-decoration: underline; text-underline-offset: 3px; }
       .menu {
         position: absolute; z-index: 5; top: calc(100% + 5px); left: -1px; width: max(100%, 290px); max-height: 270px; overflow-y: auto;
         background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding-bottom: 5px; cursor: default; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
@@ -377,6 +382,9 @@
       }
       @keyframes rise-sheet { from { transform: translateY(24px); opacity: 0; } }
 
+      /* Discord's phone app draws the Activity's name and a Leave button over the top of the page */
+      .in-discord-app #app { padding-top: calc(68px + env(safe-area-inset-top, 0px)); }
+
       /* Assign on narrow screens: a small form per task */
       @media (max-width: 860px) {
         .defaults { gap: 10px; margin: 18px 0 12px; }
@@ -389,8 +397,10 @@
         .what, .who { grid-column: 1 / -1; }
         .what { padding-right: 30px; }
         .task-name, .people input { font-size: 16px; }
-        .people, .draft > select, .draft > input { border-color: var(--line); }
-        .draft > select, .draft > input { font-size: 13px; padding: 0 5px; }
+        .people, .draft select:not(.share), .draft > input { border-color: var(--line); }
+        .draft select:not(.share), .draft > input { font-size: 13px; padding: 0 5px; }
+        .where { display: contents; }
+        .where select + select { grid-column: 1 / -1; order: 1; }
         .remove { position: absolute; top: 10px; right: 10px; width: 30px; }
         .draft:last-child:not(:focus-within) > select, .draft:last-child:not(:focus-within) > input, .draft:last-child:not(:focus-within) .who { display: none; }
         .paste textarea { font-size: 16px; }

@@ -2,23 +2,26 @@
 
 import { el } from "./dom.ts";
 import { peoplePicker } from "./people.ts";
-import { parseList } from "../src/parse.ts";
+import { parseList, programWith } from "../src/parse.ts";
 import type { ParsedLine, Person } from "../src/parse.ts";
 
 interface Options {
-  programs: { name: string; mine: boolean }[];
-  sprints: { id: string; name: string; current: boolean }[];
+  /** board says which database a program's tasks are in, and owner what it calls whoever is responsible */
+  programs: { name: string; mine: boolean; board: string; teams: string[]; subteams: string[]; owner: string }[];
+  sprints: { id: string; name: string; current: boolean; board: string }[];
   people: Person[];
   today: string;
 }
 
-/** Program, sprint and deadline are undefined until someone changes them on the row; until then they follow the top. */
+/** Program, subteam, sprint and deadline are undefined until someone changes them on the row; until then they follow the top. */
 interface Row {
   name: string;
+  /** The first is responsible for it, and the rest help */
   people: string[];
   /** Several people: a copy each, instead of one shared task */
   each: boolean;
   program?: string;
+  subteam?: string;
   sprintId?: string;
   deadline?: string;
   note?: string;
@@ -26,6 +29,7 @@ interface Row {
 
 interface Draft {
   program: string;
+  subteam: string;
   sprintId: string;
   deadline: string;
   rows: Row[];
@@ -45,6 +49,9 @@ const DRAFT_KEY = "deep-view-draft";
 const emptyRow = (): Row => ({ name: "", people: [], each: false });
 const isEmpty = (row: Row) => !row.name.trim() && !row.people.length;
 
+/** The main database: programs without their own, and tasks with no program */
+const MAIN = "main";
+
 let options: Options | undefined;
 let draft: Draft | undefined;
 let busy = false;
@@ -62,17 +69,42 @@ export async function openAssign(given: Deps, program?: string): Promise<void> {
     options = await deps.api<Options>("assign");
   }
   draft ??= savedDraft() ?? freshDraft();
-  if (program && !filled().length) draft.program = program;
+  if (program && !filled().length) setProgram(program);
   tidyDraft();
   render();
 }
 
+/** A choice is a program, or a team in one as "VFD/SUAS" */
+const infoOf = (choice: string) => options!.programs.find((p) => p.name === choice.split("/")[0]);
+const boardOf = (choice: string) => infoOf(choice)?.board ?? MAIN;
+const currentSprint = (choice: string) => options!.sprints.find((s) => s.current && s.board === boardOf(choice))?.id ?? "";
+const choices = () => options!.programs.flatMap((p) => [p.name, ...p.teams.map((team) => `${p.name}/${team}`)]);
+
+const subteamsOf = (choice: string) => infoOf(choice)?.subteams ?? [];
+
+/** The program every task starts with. Another database has other sprints, so start with its current one. */
+function setProgram(program: string): void {
+  if (boardOf(program) !== boardOf(draft!.program)) draft!.sprintId = currentSprint(program);
+  if (!subteamsOf(program).includes(draft!.subteam)) draft!.subteam = "";
+  draft!.program = program;
+}
+
+const programOf = (row: Row) => row.program ?? draft!.program;
+/** A row follows the sprint at the top, unless its program has sprints of its own. */
+const sprintOf = (row: Row) =>
+  row.sprintId ?? (boardOf(programOf(row)) === boardOf(draft!.program) ? draft!.sprintId : currentSprint(programOf(row)));
+
+/** And it follows the subteam at the top, if it's in the same program. */
+const subteamOf = (row: Row) => row.subteam ?? (infoOf(programOf(row)) === infoOf(draft!.program) ? draft!.subteam : "");
+
 function freshDraft(): Draft {
   const mine = options!.programs.filter((p) => p.mine);
+  // With several programs, make the lead choose rather than guess
+  const program = mine.length === 1 ? mine[0].name : "";
   return {
-    // With several programs, make the lead choose rather than guess
-    program: mine.length === 1 ? mine[0].name : "",
-    sprintId: options!.sprints.find((s) => s.current)?.id ?? "",
+    program,
+    subteam: "",
+    sprintId: currentSprint(program),
     deadline: "",
     rows: [],
   };
@@ -90,14 +122,16 @@ function savedDraft(): Draft | undefined {
 /** Drop anything that has since gone from Notion, and keep one empty row at the end to type in. */
 function tidyDraft(): void {
   const people = new Set(options!.people.map((p) => p.id));
-  const sprints = new Set(options!.sprints.map((s) => s.id));
-  const programs = new Set(options!.programs.map((p) => p.name));
+  const programs = new Set(choices());
+  const fits = (sprintId: string, program: string) => options!.sprints.some((s) => s.id === sprintId && s.board === boardOf(program));
   if (draft!.program && !programs.has(draft!.program)) draft!.program = "";
-  if (draft!.sprintId && !sprints.has(draft!.sprintId)) draft!.sprintId = "";
+  if (!subteamsOf(draft!.program).includes(draft!.subteam)) draft!.subteam = "";
+  if (draft!.sprintId && !fits(draft!.sprintId, draft!.program)) draft!.sprintId = currentSprint(draft!.program);
   for (const row of draft!.rows) {
     row.people = row.people.filter((id) => people.has(id));
     if (row.program && !programs.has(row.program)) row.program = undefined;
-    if (row.sprintId && !sprints.has(row.sprintId)) row.sprintId = undefined;
+    if (row.subteam && !subteamsOf(programOf(row)).includes(row.subteam)) row.subteam = undefined;
+    if (row.sprintId && !fits(row.sprintId, programOf(row))) row.sprintId = undefined;
   }
   const last = draft!.rows.at(-1);
   if (!last || !isEmpty(last)) draft!.rows.push(emptyRow());
@@ -116,7 +150,8 @@ function changed(): void {
 // --- Menus ---------------------------------------------------------------------------
 
 function programSelect(value: string, label: string, onChange: (value: string) => void): HTMLSelectElement {
-  const option = (name: string) => el("option", { value: name, selected: name === value }, name);
+  const option = (choice: string) => el("option", { value: choice, selected: choice === value }, choice.replace("/", ": "));
+  const all = (some: Options["programs"]) => some.flatMap((p) => [p.name, ...p.teams.map((team) => `${p.name}/${team}`)]).map(option);
   const mine = options!.programs.filter((p) => p.mine);
   const others = options!.programs.filter((p) => !p.mine);
   const select = el(
@@ -125,20 +160,37 @@ function programSelect(value: string, label: string, onChange: (value: string) =
     el("option", { value: "", selected: !value }, "No program"),
     ...(mine.length
       ? [
-          el("optgroup", { label: "Your programs" }, ...mine.map((p) => option(p.name))),
-          el("optgroup", { label: "Other programs" }, ...others.map((p) => option(p.name))),
+          el("optgroup", { label: "Your programs" }, ...all(mine)),
+          el("optgroup", { label: "Other programs" }, ...all(others)),
         ]
-      : others.map((p) => option(p.name))),
+      : all(others)),
   );
   select.addEventListener("change", () => onChange(select.value));
   return select;
 }
 
-function sprintSelect(value: string, label: string, onChange: (value: string) => void, markCurrent = false): HTMLSelectElement {
+/** Nothing for a program without subteams. */
+function subteamSelect(value: string, program: string, label: string, onChange: (value: string) => void): HTMLSelectElement | null {
+  const names = subteamsOf(program);
+  if (!names.length) return null;
+  const select = el(
+    "select",
+    { "aria-label": label, disabled: busy, class: value ? "" : "unset" },
+    el("option", { value: "", selected: !value }, "No subteam"),
+    ...names.map((name) => el("option", { value: name, selected: name === value }, name)),
+  );
+  select.addEventListener("change", () => {
+    select.classList.toggle("unset", !select.value);
+    onChange(select.value);
+  });
+  return select;
+}
+
+function sprintSelect(value: string, program: string, label: string, onChange: (value: string) => void, markCurrent = false): HTMLSelectElement {
   const select = el(
     "select",
     { "aria-label": label, disabled: busy },
-    ...options!.sprints.map((s) =>
+    ...options!.sprints.filter((s) => s.board === boardOf(program)).map((s) =>
       el("option", { value: s.id, selected: s.id === value }, s.current && markCurrent ? `${s.name} (current)` : s.name),
     ),
     el("option", { value: "", selected: !value }, "No sprint"),
@@ -167,7 +219,9 @@ function addParsed(lines: ParsedLine[], at: number): void {
     name: line.name,
     people: line.people,
     each: false,
-    program: line.program,
+    // #sensorfusion is enough to know which program it's for
+    program: line.program ?? (programWith(line.subteam, draft!.program, options!.programs) === draft!.program ? undefined : programWith(line.subteam, draft!.program, options!.programs)),
+    subteam: line.subteam,
     deadline: line.deadline,
     note: line.notes.join(". ") || undefined,
   }));
@@ -178,7 +232,7 @@ function addParsed(lines: ParsedLine[], at: number): void {
 }
 
 const parse = (text: string) =>
-  parseList(text, options!.people, options!.programs.map((p) => p.name), options!.today);
+  parseList(text, options!.people, choices(), options!.today, options!.programs.flatMap((p) => p.subteams));
 
 function drawRow(row: Row): HTMLElement {
   const index = () => draft!.rows.indexOf(row);
@@ -221,10 +275,11 @@ function drawRow(row: Row): HTMLElement {
     note.hidden = true;
   };
 
+  const ownerLabel = () => infoOf(programOf(row))?.owner ?? options!.programs.find((p) => p.board === MAIN)?.owner ?? "RE";
   const share = el(
     "select",
     { class: "share", "aria-label": "How to share this task", disabled: busy },
-    el("option", { value: "shared", selected: !row.each }, "One shared task"),
+    el("option", { value: "shared", selected: !row.each }, `${ownerLabel()} is first, the rest help`),
     el("option", { value: "each", selected: row.each }, "A copy each"),
   );
   share.addEventListener("change", () => {
@@ -236,6 +291,8 @@ function drawRow(row: Row): HTMLElement {
     people: options!.people,
     ids: row.people,
     disabled: busy,
+    lead: ownerLabel(),
+    label: `${ownerLabel()} first, then anyone helping`,
     mineLabel: "Your programs",
     othersLabel: "Other programs",
     onChange: (ids) => {
@@ -251,11 +308,21 @@ function drawRow(row: Row): HTMLElement {
   });
   showShare();
 
-  const program = programSelect(row.program ?? draft!.program, "Program", (value) => {
+  const program = programSelect(programOf(row), "Program", (value) => {
+    if (boardOf(value) !== boardOf(programOf(row))) row.sprintId = undefined;
+    if (row.subteam && !subteamsOf(value).includes(row.subteam)) row.subteam = undefined;
     row.program = value;
     changed();
+    // Another program can have other sprints and subteams
+    const next = drawRow(row);
+    node.replaceWith(next);
+    next.querySelector<HTMLElement>("select[aria-label=Program]")?.focus();
   });
-  const sprint = sprintSelect(row.sprintId ?? draft!.sprintId, "Sprint", (value) => {
+  const subteam = subteamSelect(subteamOf(row), programOf(row), "Subteam", (value) => {
+    row.subteam = value;
+    changed();
+  });
+  const sprint = sprintSelect(sprintOf(row), programOf(row), "Sprint", (value) => {
     row.sprintId = value;
     changed();
   });
@@ -268,7 +335,7 @@ function drawRow(row: Row): HTMLElement {
     { class: "draft" },
     el("div", { class: "what" }, name, note),
     el("div", { class: "who" }, people, share),
-    program,
+    el("div", { class: "where" }, program, subteam),
     deadline,
     sprint,
     el(
@@ -321,7 +388,7 @@ function pastePanel(): HTMLElement {
   const panel = el(
     "div",
     { class: "paste" },
-    el("p", {}, "One task per line. Use @ for people, # for a program, and end with a date. You can check everything before creating."),
+    el("p", {}, "One task per line. Use @ for people, whoever is responsible first. Use # for a program, team or subteam, and end with a date. You can check everything before creating."),
     area,
     el(
       "div",
@@ -336,8 +403,16 @@ function pastePanel(): HTMLElement {
 
 function render(): void {
   const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
-  const setDefault = (key: "program" | "sprintId" | "deadline") => (value: string) => {
-    draft![key] = value;
+  const setDefault = (key: "program" | "subteam" | "sprintId" | "deadline") => (value: string) => {
+    if (key === "program") {
+      setProgram(value);
+      tidyDraft();
+      save();
+      // Another program can have other sprints and subteams
+      render();
+      deps.root.querySelector<HTMLElement>(".defaults select")?.focus();
+      return;
+    } else draft![key] = value;
     save();
     // Rows that haven't been changed by hand follow along
     sheet!.replaceChildren(...sheetRows());
@@ -346,11 +421,12 @@ function render(): void {
     el(
       "div",
       { class: "draft-head", "aria-hidden": "true" },
-      ...["Task", "Assigned to", "Program", "Deadline", "Sprint"].map((label) => el("span", {}, label)),
+      ...["Task", "Who", "Program", "Deadline", "Sprint"].map((label) => el("span", {}, label)),
     ),
     ...draft!.rows.map(drawRow),
   ];
   sheet = el("div", { class: "sheet" }, ...sheetRows());
+  const subteam = subteamSelect(draft!.subteam, draft!.program, "Subteam for every task", setDefault("subteam"));
   deps.root.replaceChildren(
     deps.header(),
     ...(made ? [madeNotice()] : []),
@@ -358,8 +434,9 @@ function render(): void {
       "div",
       { class: "defaults" },
       field("Program", programSelect(draft!.program, "Program for every task", setDefault("program"))),
+      subteam ? field("Subteam", subteam) : null,
       field("Deadline", dateInput(draft!.deadline, "Deadline for every task", setDefault("deadline"))),
-      field("Sprint", sprintSelect(draft!.sprintId, "Sprint for every task", setDefault("sprintId"), true)),
+      field("Sprint", sprintSelect(draft!.sprintId, draft!.program, "Sprint for every task", setDefault("sprintId"), true)),
       el(
         "button",
         { class: "plain", type: "button", disabled: busy || pasting, onclick: () => ((pasting = true), render()) },
@@ -438,8 +515,9 @@ async function create(): Promise<void> {
       task: {
         name: row.name.trim(),
         people,
-        program: row.program ?? draft!.program,
-        sprintId: row.sprintId ?? draft!.sprintId,
+        program: programOf(row),
+        subteam: subteamOf(row),
+        sprintId: sprintOf(row),
         deadline: row.deadline ?? draft!.deadline,
       },
     })),

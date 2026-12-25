@@ -23,9 +23,10 @@ import type { CardOptions } from "./dashboard.ts";
 import { ADMIN_PERMISSION, discord, DiscordError, EPHEMERAL, InteractionType, ResponseType } from "./discord.ts";
 import { howtoCard } from "./howto.ts";
 import { linkAll } from "./linkall.ts";
-import { Notion, NotionError } from "./notion.ts";
+import { MAIN, Notion, NotionError, sprintsOf } from "./notion.ts";
 import { BULK_ADD_FORM, bulkAdd, bulkAddForm, formValues, isUndo, quickAdd, quickAddChoices, undoAdd } from "./quickadd.ts";
-import type { RosterEntry, StatusOption } from "./notion.ts";
+import type { RosterEntry } from "./notion.ts";
+import { doneStatus } from "./statuses.ts";
 
 type Interaction = any;
 interface Context {
@@ -113,8 +114,17 @@ export async function myTasks(env: Env, discordId: string, options: CardOptions 
     return noticeCard("Your row in the Discord ID database has no **Notion User**. Ask a server admin to fill it in.");
   }
   const [sprints, schemas] = await Promise.all([notion.currentSprints(), notion.schemas()]);
-  const tasks = sprints.length ? await notion.unfinishedTasks(sprints.map((s) => s.id), member.notionUserIds) : null;
-  return tasksCard(member, sprints, tasks, schemas.tasks.statuses, new Date(), notion.timezone, options);
+  const tasks = sprints.length ? await notion.unfinishedTasks(sprints, member.notionUserIds) : null;
+  const statuses = new Map(schemas.boards.map((b) => [b.key, b.tasks.statuses]));
+  return tasksCard(
+    member,
+    sprintsOf(sprints, tasks ?? []),
+    tasks,
+    (task) => statuses.get(task.board) ?? [],
+    new Date(),
+    notion.timezone,
+    options,
+  );
 }
 
 async function linkedMember(notion: Notion, discordId: string): Promise<RosterEntry> {
@@ -123,11 +133,12 @@ async function linkedMember(notion: Notion, discordId: string): Promise<RosterEn
   return member;
 }
 
-/** The status the Done buttons use: one called "Done", else the first finished one. */
-function doneStatus(statuses: StatusOption[]): StatusOption {
-  const done = statuses.find((s) => s.isDone && s.name.toLowerCase() === "done") ?? statuses.find((s) => s.isDone);
+/** The main database's finished status. setStatus finds the matching one for a task in another database. */
+async function doneId(notion: Notion): Promise<string> {
+  const { boards } = await notion.schemas();
+  const done = doneStatus(boards.find((b) => b.key === MAIN)!.tasks.statuses);
   if (!done) throw new UserError("The Tasks database has no finished status, like Done.");
-  return done;
+  return done.id;
 }
 
 const isAdmin = (interaction: Interaction) =>
@@ -210,8 +221,7 @@ export async function handleInteraction(
           options = { page, selectedId: value };
         } else if ((action === Action.Done || action === Action.Status) && taskId) {
           const member = await linkedMember(notion, userId);
-          const statuses = (await notion.schemas()).tasks.statuses;
-          const status = await notion.setStatus(taskId, action === Action.Done ? doneStatus(statuses).id : value!, member);
+          const status = await notion.setStatus(taskId, action === Action.Done ? await doneId(notion) : value!, member);
           const name = cardTasks(interaction.message).find((t) => t.id === taskId)?.name;
           const which = name ? `**${escapeMarkdown(shorten(name, 80))}**` : "That task";
           options = { page, notice: status.isDone ? `✅ ${which} is done.` : `${which} is now ${status.name}.` };
@@ -234,12 +244,12 @@ export async function handleInteraction(
     const taskIds = checkedTasks(interaction.data);
     later(env, ctx, interaction, false, async () => {
       const member = await linkedMember(notion, userId);
-      const done = doneStatus((await notion.schemas()).tasks.statuses);
+      const done = await doneId(notion);
       let marked = 0;
       const problems: string[] = [];
       for (const taskId of taskIds) {
         try {
-          await notion.setStatus(taskId, done.id, member);
+          await notion.setStatus(taskId, done, member);
           marked++;
         } catch (error) {
           if (!(error instanceof UserError)) throw error;

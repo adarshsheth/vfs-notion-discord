@@ -86,6 +86,17 @@ If your list is long:
 | Sort the list | Click a column heading. On a phone, use the sort menu |
 | Get the latest from Notion | Press **Refresh** |
 
+Small notes under a task's name tell you more:
+
+| Note | What it means |
+|---|---|
+| **Helping** and a name | That person is responsible, and you're helping them. You can't change its status |
+| **1 of 2 subtasks done** | It's split into smaller tasks, and this many are finished |
+| **Part of** and a name | It's one of those smaller tasks |
+
+> [!NOTE]
+> **Every task has one person responsible for it.** That's the RE, short for responsible engineer. Every program uses the same name, even for tasks that aren't engineering. They mark it done, and their name is on its deadline.
+
 ### 3. Start a task
 
 Set its status to **In Progress** with the menu on its row. Click its name to read the details in Notion.
@@ -108,8 +119,9 @@ Press **All sprints** to see unfinished tasks from other sprints, or from no spr
 | What you see | What to do |
 |---|---|
 | "You're not linked to Notion yet" | Ask a VFS officer to link you |
-| A task is missing | Try **All sprints**. Then check in Notion that you're the **Assignee** and it isn't finished |
+| A task is missing | Try **All sprints**. Then check in Notion that you're its **RE**, or under **Contributors**, and that it isn't finished |
 | The board is empty | You may have nothing open this sprint. Try **All sprints** |
+| You can't tick a task | You're helping on it. Ask its RE, or a lead |
 | "Only leads can assign tasks" | Ask an officer for a lead role |
 | A command doesn't show up | Restart Discord, and check you're in the VFS Business Team server. The bot only works there for now |
 | "Something went wrong" | Wait a minute and try again. If it keeps happening, tell an officer what you clicked |
@@ -120,14 +132,17 @@ Leads also have **Program** and **Assign** tabs in Deep View. Use **Assign** to 
 
 ![The Assign tab, with four tasks being filled in and a Create button](howto/assign.png)
 
-1. Set **Program**, **Deadline** and **Sprint** at the top. They apply to every row you don't change.
+1. Set **Program**, **Deadline** and **Sprint** at the top. They apply to every row you don't change. VFD lists its teams too, like **VFD: SUAS**. If the program has subteams, such as Structures, pick one of those as well.
 2. Type a task name. Press **Enter** for the next row.
-3. Click **Add people** and type a name. Your programs' people are listed first.
-4. For two or more people, choose **One shared task** or **A copy each**.
+3. Click **Add people** and type a name. The first person is the RE, and anyone after them is helping. Click another name to put them in charge instead.
+4. To give everyone their own task, choose **A copy each**.
 5. Press **Create**. Nothing is saved until you do.
 
 > [!NOTE]
 > **Made a mistake?** Press **Undo** within 10 minutes to remove what you just created.
+
+> [!NOTE]
+> **When to use subtasks:** split a task in Notion when a piece has a different person or deadline. For anything smaller, a checklist inside the task is enough. Go one level deep, no further.
 
 ### FOR LEADS: paste a list
 
@@ -141,8 +156,9 @@ Run CFD on fuselage #VFD
 
 | Write | To set |
 |---|---|
-| `@name` | Who it's for. A first name is enough if only one person has it |
-| `#program` | The program |
+| `@name` | Who it's for, the RE first. A first name is enough if only one person has it |
+| `#program` | The program, or a team in it like `#suas` |
+| `#subteam` | The subteam. The first word or the initials are enough: `#structures`, `#avionics` or `#a&p` |
 | A date at the end | The deadline: `today`, `tomorrow`, `fri`, `jan 8`, `1/8` or `2027-01-08` |
 
 If a name could mean two people, the bot marks that row so you can pick the right one.
@@ -160,14 +176,16 @@ If you're in several programs, switch between them with the buttons at the top, 
 | See who's overloaded | Look at the bar beside each name. Longer means more tasks, and red means late |
 | See who's free | Open **people with nothing open** under the list |
 | Find tasks nobody has | Look under **Not assigned**, at the top of the list |
-| Change one task | Click its name, then change its people, deadline, status or sprint |
+| Change one task | Click its name, then change who's responsible, who's helping, its deadline, status or sprint |
 | Change several | Tick them, then use the bar at the bottom |
 | Move tasks by dragging | Switch to **Board** and drag a card to another status |
-| Look at it another way | Group by status, deadline or program, or show one person |
+| Look at it another way | Group by status, deadline, program, team or subteam, or show just one of them |
 | See what got done | Tick **Show finished** |
 
 > [!NOTE]
 > **Changes save to Notion straight away.** Press **Undo** in the message that pops up to put it back.
+
+Tasks marked **supported** belong to another program that listed yours under **Supporting** in Notion. You can see them, but only that program's leads can change them.
 
 > [!CAUTION]
 > **Your program is missing?** Programs come from your Discord roles. Ask an officer to add the right one.
@@ -205,7 +223,7 @@ Press **Legacy View** on the dashboard for a private message with this sprint's 
 
 ### For leads: add tasks from the chat
 
-- `/quickadd` adds one task. Only the name is required. You can add up to three people, a deadline and a program.
+- `/quickadd` adds one task. Only the name is required. You can add the person responsible, up to two people helping, a deadline, a program and a subteam.
 - `/bulkadd` opens a pop-up for a list of up to 15, written the same way as in **Paste a list**. It skips any line with an unclear name and tells you which.
 
 > [!NOTE]
@@ -218,7 +236,7 @@ Press **Legacy View** on the dashboard for a private message with this sprint's 
 | What the bot does | When |
 |---|---|
 | Fills in the date a task was finished | Every 15 minutes |
-| Connects each task to its person, which keeps on-time rates correct | Every 15 minutes |
+| Connects each task to its RE, which keeps on-time rates correct | Every 15 minutes |
 | Posts a program's weekly brief: late tasks, tasks due soon, each person's load, and what was finished | On that program's set day and time, if its brief is on |
 
 ### Adding a new member by hand
@@ -240,7 +258,7 @@ This is how to do it until automatic onboarding is ready.
 | `/linkall` skipped someone | Read **Link Notes** on their row. Usually you need to fix their nickname and run it again |
 | Same name as someone else, or the names never match | Use `/linkmember` to pick the account and the row yourself |
 | Linked to the wrong row | Run `/linkmember` with the right row. It replaces the old link |
-| Linked, but no tasks | Check **Notion User** on their row, and that they're the **Assignee** on their tasks |
+| Linked, but no tasks | Check **Notion User** on their row, and that they're the **RE** on their tasks |
 
 ### Coming later: automatic onboarding
 
